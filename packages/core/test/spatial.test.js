@@ -1,6 +1,7 @@
 // Spatial (Atmos-style) model: object settings, ops, automation, speaker panning, polar input, ADM metadata, WAV chunks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   createDefaultProject, createProjectFromTemplate, applyOps, normalizeProject, summarizeProject, decodeWav, encodeWav,
   normalizeInsertSpatial, isSpatialObject, spatialObjects, speakerGains, SPEAKER_LAYOUTS, polarToPosition,
@@ -259,6 +260,12 @@ test('ADM BWF: axml references resolve, chna rows, bext, extensible WAV with chu
   const t0 = Date.now();
   for (const open of ['<!--', '<?', '<![CDATA[', '<a b="']) assert.throws(() => parseAdm(open.repeat(500000), chna), /Malformed|too large/);
   assert.ok(Date.now() - t0 < 2000);
+  // a file written by the EBU ADM renderer's tooling (polar positions, a shared track, a DirectSpeakers bed)
+  const ear = readWav(readFileSync(new URL('./fixtures/ear-adm.wav', import.meta.url)));
+  const earAdm = parseAdm(new TextDecoder().decode(ear.chunks.axml), ear.chunks.chna);
+  assert.deepEqual(earAdm.tracks.map((t) => [t.channel, t.kind]), [[0, 'object'], [1, 'object'], [2, 'bed'], [3, 'bed']]);
+  assert.deepEqual(earAdm.tracks[0].blocks.map((b) => [b.start, b.duration, b.x + 0, b.y]), [[0, 0.125, 0, 1], [0.125, 0.125, 0.577, 1]]);
+  assert.deepEqual([earAdm.tracks[1].blocks[0].x, earAdm.tracks[1].blocks[0].z], [-0.577, 0.667]);
   // 5.1 speaker mask
   const six = encodeWav(Array.from({ length: 6 }, () => new Float32Array(10)), 48000, { bitDepth: 24, channelMask: SPEAKER_LAYOUTS['5.1'].mask });
   assert.equal(new DataView(six.buffer).getUint32(40, true), 0x3f);
