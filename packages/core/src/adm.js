@@ -8,7 +8,7 @@ const MAX_ELEMENTS = 200000;
 const MAX_DEPTH = 64;
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unescapeXml = (s) => (s.includes('&') ? s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e) => {
-  if (e[0] !== '#') return ENTITIES[e] ?? m;
+  if (e[0] !== '#') return Object.hasOwn(ENTITIES, e) ? ENTITIES[e] : m;
   const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
 }) : s);
@@ -176,7 +176,8 @@ export function parseAdm(axml, chna) {
     const names = [objectOf.get(row.uid)?.attrs.audioObjectName, cf?.attrs.audioChannelFormatName, COMMON_NAMES[cfId]];
     const name = (type === '0003' ? names : [names[2], names[1], names[0]]).find(Boolean) || `Track ${row.track}`;
     const channel = row.track - 1;
-    if (type === '0003') {
+    if (type === '0003' && !cf) skipped++; // an object track without its channel format has no positions
+    else if (type === '0003') {
       const blocks = kids(cf, 'audioBlockFormat').map(parseBlock).sort((p, q) => p.start - q.start);
       tracks.push({ channel, name, kind: 'object', blocks: blocks.length ? blocks : [{ start: 0, duration: 0, x: 0, y: 1, z: 0, jump: true }] });
     } else if (type === '0001') {

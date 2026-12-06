@@ -260,6 +260,12 @@ test('ADM BWF: axml references resolve, chna rows, bext, extensible WAV with chu
   const t0 = Date.now();
   for (const open of ['<!--', '<?', '<![CDATA[', '<a b="']) assert.throws(() => parseAdm(open.repeat(500000), chna), /Malformed|too large/);
   assert.ok(Date.now() - t0 < 2000);
+  // an object track whose channel format is missing is skipped, and entity names can't reach Object.prototype
+  const objRow = new Uint8Array(44); new DataView(objRow.buffer).setUint16(2, 1, true); new DataView(objRow.buffer).setUint16(4, 1, true);
+  objRow.set(new TextEncoder().encode('AT_00031001_01'), 18);
+  assert.deepEqual(parseAdm('<r/>', objRow).tracks, []);
+  assert.equal(parseAdm('<r/>', objRow).skipped, 1);
+  assert.equal(parseAdm('<audioProgramme audioProgrammeName="a&constructor;b"/>', new Uint8Array(4)).title, 'a&constructor;b');
   // a file written by the EBU ADM renderer's tooling (polar positions, a shared track, a DirectSpeakers bed)
   const ear = readWav(readFileSync(new URL('./fixtures/ear-adm.wav', import.meta.url)));
   const earAdm = parseAdm(new TextDecoder().decode(ear.chunks.axml), ear.chunks.chna);

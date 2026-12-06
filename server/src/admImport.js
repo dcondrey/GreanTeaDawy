@@ -8,7 +8,7 @@ const MAX_AXML_BYTES = 16 * 1024 * 1024;
 /** Parse the file and plan the ops, without touching anything: throws on anything that can't be imported. */
 export function planAdmImport(buffer) {
   let wav;
-  try { wav = readWav(buffer); } catch (e) { throw httpError(400, e.message); }
+  try { wav = readWav(buffer); splitWavChannels(buffer, []); /* rejects encodings the split can't copy */ } catch (e) { throw httpError(400, e.message); }
   const { axml, chna } = wav.chunks;
   if (!axml || !chna) throw httpError(400, 'Not an ADM file: the WAV has no axml/chna chunks');
   if (axml.length > MAX_AXML_BYTES) throw httpError(400, 'ADM metadata is too large');
