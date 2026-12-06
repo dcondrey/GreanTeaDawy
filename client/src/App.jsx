@@ -15,6 +15,7 @@ import { Spatial } from './components/Spatial.jsx';
 import { Generate } from './components/Generate.jsx';
 import { WaveEditor } from './components/WaveEditor.jsx';
 import { Recorder } from './components/Recorder.jsx';
+import { Speakers } from './components/Speakers.jsx';
 import { AuthScreen } from './components/AuthScreen.jsx';
 import { ContextMenu, Modal, Toasts } from './components/ui/Overlays.jsx';
 import { WorkspaceContext } from './components/ui/Window.jsx';
@@ -29,7 +30,7 @@ const Panels = {
   Playlist: memo(Playlist), ChannelRack: memo(ChannelRack), PianoRoll: memo(PianoRoll), Mixer: memo(Mixer),
   ChannelSettings: memo(ChannelSettings), AutomationEditor: memo(AutomationEditor), Help: memo(Help),
   Settings: memo(Settings), Versions: memo(Versions), Browser: memo(Browser), Toolbar: memo(Toolbar), Spatial: memo(Spatial), Generate: memo(Generate),
-  WaveEditor: memo(WaveEditor), Recorder: memo(Recorder)
+  WaveEditor: memo(WaveEditor), Recorder: memo(Recorder), Speakers: memo(Speakers)
 };
 
 /** Open windows, topmost first, as a string so the selector only changes when the set or order changes. */
@@ -97,7 +98,7 @@ function Studio() {
 
   const openWins = openKey ? openKey.split(',') : [];
   const topWindow = openWins[0] || null;
-  const { Playlist: PlaylistP, ChannelRack: RackP, PianoRoll: PianoP, Mixer: MixerP, ChannelSettings: ChanP, AutomationEditor: AutoP, Help: HelpP, Settings: SettingsP, Versions: VersionsP, Browser: BrowserP, Toolbar: ToolbarP, Spatial: SpatialP, Generate: GenerateP, WaveEditor: WaveEditorP, Recorder: RecorderP } = Panels;
+  const { Playlist: PlaylistP, ChannelRack: RackP, PianoRoll: PianoP, Mixer: MixerP, ChannelSettings: ChanP, AutomationEditor: AutoP, Help: HelpP, Settings: SettingsP, Versions: VersionsP, Browser: BrowserP, Toolbar: ToolbarP, Spatial: SpatialP, Generate: GenerateP, WaveEditor: WaveEditorP, Recorder: RecorderP, Speakers: SpeakersP } = Panels;
 
   return (
     <div className={`app ${compact ? 'compact' : ''}`}>
@@ -120,6 +121,7 @@ function Studio() {
             <ErrorBoundary name="Generate"><GenerateP /></ErrorBoundary>
             <ErrorBoundary name="Wave editor"><WaveEditorP /></ErrorBoundary>
             <ErrorBoundary name="Recorder"><RecorderP /></ErrorBoundary>
+            <ErrorBoundary name="Speakers"><SpeakersP /></ErrorBoundary>
           </WorkspaceContext.Provider>
           {compact && browserOpen && <div className="browser-overlay"><BrowserP /></div>}
           {!openWins.length && !compact && (

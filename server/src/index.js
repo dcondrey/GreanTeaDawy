@@ -21,6 +21,7 @@ import { isLargeBodyRoute } from './api.js';
 import { runningServer, writeLock } from './lockfile.js';
 import { createLocalBackend } from './backend.js';
 import { createFfmpeg } from './ffmpeg.js';
+import { createSpeech } from './speech/index.js';
 import { PluginStore } from './plugins.js';
 import { sandboxRoutes } from './sandbox.js';
 
@@ -69,6 +70,7 @@ export async function createServer(config = loadConfig()) {
   const samples = await new SampleLibrary(config.dataDir).init();
   const hub = new Hub({ store, samples, users, sessions });
   const ffmpeg = createFfmpeg({ path: config.ffmpegPath, timeoutSec: config.ffmpegTimeoutSec, maxJobs: config.ffmpegMaxJobs });
+  const speech = createSpeech({ dataDir: config.dataDir, threads: config.speechThreads, jobs: config.speechJobs });
   const plugins = await new PluginStore(config.dataDir).init();
   const publicUrl = config.publicUrl || `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`;
   // First run: setting up from anywhere but this computer needs a code from the log, so a freshly deployed (or
@@ -135,7 +137,7 @@ export async function createServer(config = loadConfig()) {
     return defaultJson(req, res, next);
   });
   api.use(createAuthRouter({ users, sessions, auth, store, samples, hub, onUserCreated, setupCode, isLocal, plugins }));
-  api.use(createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg, plugins }));
+  api.use(createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg, speech, plugins }));
   apiErrorHandlers(api);
   app.use('/api', api);
 
@@ -144,7 +146,7 @@ export async function createServer(config = loadConfig()) {
     auth,
     legacyToken: config.mcpToken,
     isLocal,
-    backendFor: (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, plugins, pluginsAllowed: () => config.pluginsEnabled && users.settings.allowPlugins !== false })
+    backendFor: (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, speech, plugins, pluginsAllowed: () => config.pluginsEnabled && users.settings.allowPlugins !== false })
   }));
   sandboxRoutes(app);
 
@@ -165,7 +167,7 @@ export async function createServer(config = loadConfig()) {
 
   const server = http.createServer(app);
   hub.attach(server, { allowedHosts: config.allowedHosts, originOk, identify: auth.identify });
-  return { app, server, store, samples, users, sessions, hub, auth, config, setupCode, ffmpeg, plugins };
+  return { app, server, store, samples, users, sessions, hub, auth, config, setupCode, ffmpeg, speech, plugins };
 }
 
 async function main() {

@@ -17,3 +17,6 @@ export * from './spatial.js';
 export * from './plugins.js';
 export * from './audioedit.js';
 export * from './autotune.js';
+export * from './transcript.js';
+export * from './diarize.js';
+export { resampleChannels } from './resample.js';

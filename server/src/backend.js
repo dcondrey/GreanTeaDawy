@@ -10,6 +10,8 @@ import { describeSample } from './samples.js';
 import { httpError } from './errors.js';
 import { writeFileAtomic } from './fsutil.js';
 import { createFfmpeg, EXPORT_EXTENSIONS } from './ffmpeg.js';
+import { createSpeech } from './speech/index.js';
+import { analyzeSampleSpeakers } from './speakerSplit.js';
 
 export function safeFileName(s) {
   return String(s).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'project';
@@ -36,6 +38,13 @@ export function defaultFfmpeg() {
   return sharedFfmpeg;
 }
 
+const sharedSpeech = new Map();
+/** The speech service used when a caller doesn't pass one (stdio MCP, tests): one per data folder. */
+export function defaultSpeech(dataDir) {
+  if (!sharedSpeech.has(dataDir)) sharedSpeech.set(dataDir, createSpeech({ dataDir }));
+  return sharedSpeech.get(dataDir);
+}
+
 /** The user's active project (falls back to their most recently edited project). */
 export async function activeProjectId(store, users, user) {
   const u = users.get(user.id) || user;
@@ -44,7 +53,7 @@ export async function activeProjectId(store, users, user) {
   return list[0]?.id || null;
 }
 
-export function createLocalBackend({ store, samples, users, hub = null, user, publicUrl = null, ffmpeg = defaultFfmpeg(), plugins = null, pluginsAllowed = () => true }) {
+export function createLocalBackend({ store, samples, users, hub = null, user, publicUrl = null, ffmpeg = defaultFfmpeg(), speech = defaultSpeech(store.dataDir), plugins = null, pluginsAllowed = () => true }) {
   if (!user) throw new Error('createLocalBackend needs a user');
   const uidOf = user.id;
   const live = !!hub;
@@ -83,6 +92,9 @@ export function createLocalBackend({ store, samples, users, hub = null, user, pu
     createSampleFolder: (name) => samples.addFolder(uidOf, name),
     renameSampleFolder: (id, name) => samples.renameFolder(id, uidOf, name),
     deleteSampleFolder: (id) => samples.removeFolder(id, uidOf),
+    speechStatus: () => speech.status(),
+    /** Who speaks when in a WAV sample; with `isolate`, one new sample per speaker (see speakerSplit.js). */
+    analyzeSpeakers: (sampleId, body) => analyzeSampleSpeakers({ samples, speech, userId: uidOf, sampleId, body }),
     transport: async (id, cmd) => (hub ? hub.transport(uidOf, id, cmd) : 0),
     openProject: async (id) => (hub ? hub.openProject(uidOf, id) : 0),
     status: async () => ({
@@ -173,6 +185,8 @@ export function createRemoteBackend(baseUrl, { token = '' } = {}) {
     deleteSamples: async (ids) => (await call('POST', '/api/samples/delete', { ids })).deleted,
     moveSamples: async (ids, folderId) => (await call('POST', '/api/samples/move', { ids, folderId })).moved,
     sampleUsage: (ids) => call('POST', '/api/samples/usage', { ids }),
+    speechStatus: () => call('GET', '/api/speech'),
+    analyzeSpeakers: (sampleId, body) => call('POST', `/api/samples/${encodeURIComponent(sampleId)}/speakers`, body, { timeoutMs: 3600000 }),
     listSampleFolders: () => call('GET', '/api/samples/folders'),
     createSampleFolder: (name) => call('POST', '/api/samples/folders', { name }),
     renameSampleFolder: (id, name) => call('PATCH', `/api/samples/folders/${e(id)}`, { name }),

@@ -488,3 +488,44 @@ test('a short in-tune note after a note with vibrato keeps its own pitch; noteCe
   assert.ok(Math.abs(noteCenter({ hz, hop }, 0, 60, { slideIn: true }) - 66) < 1e-6);
   assert.equal(noteCenter({ hz, hop }, 0, 60).toFixed(3), noteCenter({ hz, hop }, 0, 60, { slideIn: false }).toFixed(3));
 });
+
+test('scripts: bracketed labels, clock and range times, SRT/VTT cues, speaker-change marks', async () => {
+  const { parseScript, turnsToSegments } = await import('../src/index.js');
+  const row = (t) => [t.speaker, t.start, t.end, t.text];
+  assert.deepEqual(parseScript('[Ana] 0:01.5 --> 0:04 Hello\n[Ben] 0:04.5 - 0:08 Hi Ana.').turns.map(row), [['Ana', 1.5, 4, 'Hello'], ['Ben', 4.5, 8, 'Hi Ana.']]);
+  assert.deepEqual(parseScript('[Ana] 0:01.5 Hello\n[Ben] 0:04 Hi').turns.map(row), [['Ana', 1.5, null, 'Hello'], ['Ben', 4, null, 'Hi']]);
+  assert.deepEqual(parseScript('0:01.5 Ana: Hi\n0:04 Ben: It is 10:30 now').turns.map(row), [['Ana', 1.5, null, 'Hi'], ['Ben', 4, null, 'It is 10:30 now']]);
+  assert.deepEqual(parseScript('WEBVTT\n\n00:01.000 --> 00:03.000 align:start\n<v Ana>Hello\n\n2\n00:00:04,000 --> 00:00:06,000\nBen: Hi').turns.map(row), [['Ana', 1, 3, 'Hello'], ['Ben', 4, 6, 'Hi']]);
+  const marks = parseScript('0:00 [Ana]\n1:12.5 [Ben]\n[ar:Artist]\n2:30 [Ana]');
+  assert.deepEqual(turnsToSegments(marks.turns, 200), [{ speaker: 'Ana', start: 0, end: 72.5 }, { speaker: 'Ben', start: 72.5, end: 150 }, { speaker: 'Ana', start: 150, end: 200 }]);
+  const plain = parseScript('[Ana]\nHello.\nHow are you?\nBen: Fine.');
+  assert.equal(plain.timed, false);
+  assert.deepEqual(plain.turns.map((t) => [t.speaker, t.text]), [['Ana', 'Hello. How are you?'], ['Ben', 'Fine.']]);
+  assert.throws(() => parseScript('0:10 Ana: a\n0:05 Ben: b'), /backwards/);
+  assert.throws(() => parseScript('x'.repeat(1_000_001)), /too long/);
+});
+
+test('speaker timelines: overlaps, cluster naming, snapping to quiet frames, isolated stems', async () => {
+  const { overlapRegions, matchSpeakers, mergeSegments, levelEnvelope, snapSegments, isolateSpeaker } = await import('../src/index.js');
+  const segs = [{ speaker: 'a', start: 0, end: 4 }, { speaker: 'b', start: 3, end: 6 }, { speaker: 'a', start: 5, end: 8 }];
+  assert.deepEqual(overlapRegions(segs).map((o) => [o.start, o.end, o.speakers.join()]), [[3, 4, 'a,b'], [5, 6, 'b,a']]);
+  assert.deepEqual(mergeSegments([{ speaker: 'a', start: 0, end: 1 }, { speaker: 'a', start: 1.2, end: 2 }, { speaker: 'a', start: 5, end: 5.05 }], { gap: 0.3, min: 0.1 }), [{ speaker: 'a', start: 0, end: 2 }]);
+  const names = matchSpeakers([{ speaker: 0, start: 0, end: 10 }, { speaker: 1, start: 10, end: 20 }, { speaker: 2, start: 20, end: 21 }], [{ speaker: 'Ana', start: 11, end: 18 }, { speaker: 'Ben', start: 1, end: 5 }]);
+  assert.deepEqual([...names], [[1, 'Ana'], [0, 'Ben']]);
+
+  const SR = 8000;
+  const x = new Float32Array(SR * 4).fill(0.5);
+  x.fill(0, SR * 2 - 400, SR * 2 + 400); // a 100 ms gap at 2 s
+  const hop = 0.01;
+  const snapped = snapSegments([{ speaker: 'a', start: 0, end: 2.2 }, { speaker: 'b', start: 2.2, end: 4 }], levelEnvelope(x, SR, hop), hop, { radius: 0.35 });
+  assert.ok(Math.abs(snapped[0].end - 2) < 0.06 && snapped[0].end === snapped[1].start, `cut at ${snapped[0].end}`);
+
+  const stems = ['a', 'b'].map((s) => isolateSpeaker([x, x], SR, [{ speaker: 'a', start: 0, end: 2 }, { speaker: 'b', start: 1.5, end: 4 }], s, { pad: 0 }));
+  assert.equal(stems[0][0].length, x.length);
+  assert.equal(stems[0][1][SR * 3], 0); // a is silent while only b talks
+  assert.equal(stems[0][0][SR], 0.5); // and at full level in the middle of its turn
+  assert.ok(stems[0][0][0] < 0.05 && stems[0][0][SR * 2 - 1] < 0.05); // faded at its edges
+  assert.equal(stems[1][0][SR * 1.75], 0.5); // an overlap stays in both stems…
+  const dropped = isolateSpeaker([x], SR, [{ speaker: 'a', start: 0, end: 2 }, { speaker: 'b', start: 1.5, end: 4 }], 'a', { overlap: 'drop', pad: 0 });
+  assert.equal(dropped[0][SR * 1.75], 0); // …unless asked to drop it
+});

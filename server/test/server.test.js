@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer, agent, openSocket, waitFor, makeWav } from './helpers.js';
+import { startServer, agent, openSocket, waitFor, makeWav, mcpClient, callTool } from './helpers.js';
 import { ProjectStore } from '../src/store.js';
 
 let srv;
@@ -122,4 +122,67 @@ test('orphaned data (from before accounts existed) is adopted by the first admin
   const names = (await a.get('/api/projects')).body.map((p) => p.name);
   assert.ok(names.includes('Legacy'));
   await s2.close();
+});
+
+test('speakers: marked turns, script alignment and diarization become named turns and per-speaker stems (stub models)', async () => {
+  const { analyzeSpeakers } = await import('../src/speech/pipeline.js');
+  const { encodeWav, decodeWav, requiredSpeechModels: requiredModels } = await import('@greanteadawy/core');
+  const sr = 16000;
+  const tone = new Float32Array(sr * 12).fill(0.5);
+  tone.fill(0, sr * 4 - 800, sr * 4 + 800); // pauses where the turns change
+  tone.fill(0, sr * 8 - 800, sr * 8 + 800);
+  const wav = encodeWav([tone], sr, { bitDepth: 16, dither: false });
+  const clusters = [{ speaker: 7, start: 0, end: 4 }, { speaker: 3, start: 4.1, end: 8 }, { speaker: 7, start: 8.1, end: 12 }];
+  const engine = {
+    diarizer: () => ({ run: () => clusters }),
+    aligner: () => ({ align: (_, text) => text.split(' ').map((w, i) => ({ start: i * 0.5, end: i * 0.5 + 0.4, text: w })) }),
+    vocals: (c) => c
+  };
+  const diarized = analyzeSpeakers(wav, { numSpeakers: 3 }, engine);
+  assert.deepEqual(diarized.segments.map((s) => s.speaker), ['Speaker 1', 'Speaker 2', 'Speaker 1']);
+  assert.match(diarized.warnings[0], /only 2 could be told apart/);
+  // marks a little off the real pauses snap to them; a labelled range names its cluster and the gap is filled in
+  const marked = analyzeSpeakers(wav, { turns: [{ speaker: 'Ana', start: 0.1, end: 3.9 }, { speaker: 'Ben', start: 4.2 }, { speaker: 'Ana', start: 7.8 }], snap: true, fill: false }, engine);
+  assert.deepEqual(marked.segments.map((s) => [s.speaker, Math.round(s.start * 10) / 10, Math.round(s.end * 10) / 10]), [['Ana', 0.1, 4], ['Ben', 4, 8], ['Ana', 8, 12]]);
+  const filled = analyzeSpeakers(wav, { turns: [{ speaker: 'Ana', start: 0, end: 4 }, { speaker: 'Ben', start: 4.1, end: 8 }] }, engine);
+  assert.equal(filled.mode, 'marked+diarized');
+  assert.deepEqual(filled.segments.map((s) => s.speaker), ['Ana', 'Ben', 'Ana']);
+  // a script without times: turn times come from its words; a missing word is refused
+  const script = '[Ana] one two three\n[Ben] four five';
+  const aligned = analyzeSpeakers(wav, { script, isolate: true }, engine);
+  assert.deepEqual(aligned.segments.map((s) => [s.speaker, s.start, s.end]), [['Ana', 0, 1.4], ['Ben', 1.5, 2.4]]);
+  assert.equal(aligned.stems.length, 2);
+  const ana = decodeWav(aligned.stems.find((s) => s.speaker === 'Ana').wav).channels[0];
+  assert.equal(ana.length, tone.length);
+  assert.ok(Math.abs(ana[sr * 0.7] - 0.5) < 1e-3 && ana[sr * 2] === 0);
+  assert.throws(() => analyzeSpeakers(wav, { script }, { ...engine, aligner: () => ({ align: () => [] }) }), /placed 0 of 5/);
+  assert.deepEqual(requiredModels({ script }), ['aligner']);
+  assert.deepEqual(requiredModels({ script: '0:01 Ana: hi\n0:05 Ben: yo' }), []);
+  assert.deepEqual(requiredModels({ vocals: true }).sort(), ['embedding', 'segmentation', 'vocals']);
+});
+
+test('speakers: REST and MCP report missing models, reject non-WAV and foreign samples', async () => {
+  const st = (await user.get('/api/speech')).body;
+  assert.deepEqual(st.models.map((m) => m.id), ['segmentation', 'embedding', 'aligner', 'vocals']);
+  assert.equal(st.models.every((m) => m.installed === false), true);
+  const fd = new FormData();
+  fd.append('file', new Blob([makeWav(1)], { type: 'audio/wav' }), 'talk.wav');
+  const up = await user.post('/api/samples', fd);
+  const missing = await user.post(`/api/samples/${up.body.id}/speakers`, {});
+  assert.equal(missing.status, 409);
+  assert.match(missing.body.error, /speech:models|Missing speech model/);
+  assert.equal((await user.post(`/api/samples/${up.body.id}/speakers`, { numSpeakers: 99 })).status, 400);
+  assert.equal((await user.post(`/api/samples/${up.body.id}/speakers`, { script: '0:10 Ana: a\n0:05 Ben: b' })).status, 422);
+  assert.equal((await user.post('/api/samples/smp_nope/speakers', {})).status, 404);
+  const other = agent(srv.base);
+  await srv.users.create({ username: 'other', password: 'other-pass-123', role: 'user' });
+  await other.post('/api/auth/login', { username: 'other', password: 'other-pass-123' });
+  assert.equal((await other.post(`/api/samples/${up.body.id}/speakers`, { script: '0:01 Ana: hi' })).status, 404);
+  assert.equal((await other.post('/api/speech/models/segmentation')).status, 403);
+  const mcp = await mcpClient(srv.base, (await user.post('/api/me/tokens', { name: 'speech' })).body.token);
+  const call = callTool(mcp);
+  assert.match(await call('speech_status'), /sherpa-onnx|✘/);
+  await assert.rejects(call('diarize_sample', { sampleId: up.body.id }), /Missing speech model|sherpa-onnx/);
+  await mcp.close();
+  await user.del(`/api/samples/${up.body.id}`);
 });

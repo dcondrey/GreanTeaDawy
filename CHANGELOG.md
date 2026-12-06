@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased: speaker separation
+
+- **Separate speakers** (Samples → ⋯ → *Separate speakers…*, MCP `speech_status` / `diarize_sample` / `isolate_speakers`):
+  who speaks when (pyannote segmentation + WeSpeaker embeddings), a pasted script or lyrics aligned to the audio
+  (English forced alignment) or used with its own times, speaker-change marks (`1:12.5 [Ben]`), SRT/VTT/LRC input, and
+  one full-length WAV per speaker with fades at the cuts. Optional vocal separation (Spleeter) for songs.
+- Models are optional downloads (`npm run speech:models`, or the admin in the window) into `<DATA_DIR>/models`, checked
+  against pinned SHA-256. Needs `sherpa-onnx-node` (optional dependency; glibc, macOS, Windows). `SPEECH_THREADS`,
+  `SPEECH_JOBS` tune the worker pool.
+- Docker image now uses Debian (glibc) instead of Alpine for the native speech engine.
+- ADM import follows the BS.2127 polar-to-Cartesian mapping (checked against EBU `ear`).
+
 ## 0.7.1 — ten new genre templates
 
 - Ten new genre templates, each pre-mixed with shared reverb/delay buses and (where there is a kick) kick-keyed
