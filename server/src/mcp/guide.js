@@ -67,6 +67,9 @@ GreanTeaDawy is an FL Studio-style DAW in the browser. Everything you change app
   that uses the sample (the reply lists them) — only when the user asks. Typical vocal chain: trim_silence, remove_dc,
   pitch_correct in the project's key, normalize to -1, then add_audio_clip.
 - delete_sample (only when asked) reports which projects, channels and clips go silent.
+- Speech: speech_status says whether speaker analysis is installed (optional model downloads). diarize_sample finds who speaks
+  when in a WAV (pass a script or marked turns for names; English alignment only); isolate_speakers saves one full-length
+  sample per speaker (overlapping speech stays in every involved track), then add_audio_clip each at the same bar.
 
 ## Listening to your work
 - render_mix renders the song (or a pattern) in the user's browser and returns a mix analysis: integrated loudness,
