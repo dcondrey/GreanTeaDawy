@@ -8,7 +8,7 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 78 music-pro
 *"make a dark trap beat at 145 BPM and mix it for streaming"* and watch every edit appear live in your studio.
 
 [![MIT licence](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-![Node 20.19+](https://img.shields.io/badge/node-%E2%89%A520.19-339933)
+![Node 22+](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![React 19](https://img.shields.io/badge/react-19-61dafb)
 ![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-orange)
 
@@ -117,7 +117,7 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 78 music-pro
 
 ## Quick start
 
-Requirements: **Node.js 20.19+** (22 LTS recommended) and a modern browser.
+Requirements: **Node.js 22+** (24 LTS recommended) and a modern browser.
 
 ```bash
 git clone <repo-url> greanteadawy && cd greanteadawy

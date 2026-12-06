@@ -43,7 +43,7 @@ skills          music-production skills for Claude users (not for developing —
 
 ## Conventions
 
-- ESM JavaScript everywhere, Node ≥ 20.19, no TypeScript. 2-space indent, single quotes, semicolons.
+- ESM JavaScript everywhere, Node ≥ 22, no TypeScript. 2-space indent, single quotes, semicolons.
 - `npm run lint` must pass; tests accompany every bug fix and feature.
 - **All project changes are ops** (`packages/core/src/ops.js`). Ops must be deterministic — generated ids belong in
   `prepareOps`.

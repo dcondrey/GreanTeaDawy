@@ -21,7 +21,7 @@ while. Forks are welcome too.
 
 ## Setting up
 
-You need Node.js 20.19+ (22 LTS recommended). ffmpeg is optional (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF exports).
+You need Node.js 22+ (24 LTS recommended). ffmpeg is optional (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF exports).
 
 ```bash
 npm install

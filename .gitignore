@@ -11,3 +11,6 @@ playwright-report/
 # Python
 __pycache__/
 *.pyc
+
+# Local notes
+README_THIS_TOO_PLS.md

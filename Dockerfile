@@ -1,9 +1,9 @@
-# GreanTeaDawy — production image: Node 22 on Alpine with ffmpeg (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF export),
+# GreanTeaDawy — production image: Node 24 on Alpine with ffmpeg (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF export),
 # running as an unprivileged user with a health check. Build: `docker build -t greanteadawy .`
 # Run: see docker-compose.yml and docs/docker.md.
 
 # ---- build: install everything, build the web client, then drop dev dependencies
-FROM node:22-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
@@ -17,7 +17,7 @@ RUN npm run build && npm prune --omit=dev --no-audit --no-fund \
   && rm -rf client/src client/test client/public client/index.html client/vite.config.js server/test packages/*/test
 
 # ---- runtime
-FROM node:22-alpine
+FROM node:24-alpine
 # ffmpeg for the export formats; tini reaps child processes (ffmpeg, workers) and forwards signals
 RUN apk add --no-cache ffmpeg tini \
   && mkdir -p /data && chown node:node /data

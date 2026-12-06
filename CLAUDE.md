@@ -1,7 +1,7 @@
 # GreanTeaDawy — notes for Claude
 
 GreanTeaDawy is a pattern-based browser DAW (channel rack, step sequencer, piano roll, playlist,
-mixer, automation) with an MCP server so Claude can produce music in it. Node.js ≥ 20.19 backend, React +
+mixer, automation) with an MCP server so Claude can produce music in it. Node.js ≥ 22 backend, React +
 Web Audio frontend, plain ESM JavaScript (no TypeScript), MIT licensed.
 
 ## Layout

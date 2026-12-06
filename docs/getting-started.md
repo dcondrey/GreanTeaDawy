@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- **Node.js 20.19+** (22 LTS recommended) and npm
+- **Node.js 22+** (24 LTS recommended) and npm
 - A modern desktop browser (Chrome, Edge, Firefox or Safari). Phones work too, with a simplified tab layout.
 - Optional: [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) or Claude Desktop to make music with Claude.
 - Optional: **ffmpeg** on the server for MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF exports (`apt install ffmpeg`,
