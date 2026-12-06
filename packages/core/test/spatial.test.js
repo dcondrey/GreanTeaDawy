@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   createDefaultProject, createProjectFromTemplate, applyOps, normalizeProject, summarizeProject, decodeWav, encodeWav,
   normalizeInsertSpatial, isSpatialObject, spatialObjects, speakerGains, SPEAKER_LAYOUTS, polarToPosition,
-  objectPositionAt, objectBlocks, buildAdmXml, admChna, bextChunk, admTime, spatialToNorm, spatialFromNorm, POSITION_PRESETS
+  readWav, splitWavChannels, parseAdm, admImportOps, objectPositionAt, objectBlocks, buildAdmXml, admChna, bextChunk, admTime, spatialToNorm, spatialFromNorm, POSITION_PRESETS
 } from '../src/index.js';
 
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
@@ -239,6 +239,26 @@ test('ADM BWF: axml references resolve, chna rows, bext, extensible WAV with chu
   assert.equal(back.channels.length, 4);
   assert.equal(back.bitsPerSample, 24);
   assert.ok(near(back.channels[3][50], chans[3][50], 1e-5));
+  // BW64 (64-bit sizes) reads back the same, and the export parses into the objects and their positions
+  const bw = encodeWav(chans, 48000, { bitDepth: 24, channelMask: 0, rf64: true, chunks: [{ id: 'chna', data: chna }, { id: 'axml', data: new TextEncoder().encode(xml) }] });
+  assert.equal(String.fromCharCode(...bw.subarray(0, 4)), 'BW64');
+  assert.deepEqual(decodeWav(bw).channels[3], back.channels[3]);
+  const { chunks } = readWav(bw);
+  const adm = parseAdm(new TextDecoder().decode(chunks.axml), chunks.chna);
+  assert.deepEqual(adm.tracks.map((t) => [t.channel, t.kind, t.name]), [[0, 'bed', 'Front Left'], [1, 'bed', 'Front Right'], [2, 'object', 'Lead <vox>'], [3, 'object', 'Pad']]);
+  assert.deepEqual(adm.tracks[3].blocks.map((b) => [b.start, b.x, b.y, b.z]), [[0, -1, 1, 0], [1, 1, -1, 1]]);
+  assert.deepEqual(decodeWav(splitWavChannels(bw, [2])[0]).channels[0], decodeWav(bw).channels[2]);
+  const samples = Object.fromEntries([0, 1, 2, 3].map((c) => [c, { id: `smp${c}`, seconds: 2 }]));
+  const imported = applyOps(createDefaultProject(), admImportOps(createDefaultProject(), adm, samples));
+  assert.equal(imported.spatial.enabled, true);
+  assert.equal(spatialObjects(imported).length, 2);
+  assert.deepEqual(imported.playlist.clips.filter((c) => c.kind === 'audio').map((c) => [c.refId, c.insert]), [0, 1, 2, 3].map((c) => [`smp${c}`, imported.mixer.length - 4 + c]));
+  assert.equal(imported.mixer[imported.mixer.length - 4].pan, -1);
+  assert.ok(imported.automations.length >= 3); // Pad: x, y, z; Lead stands still
+  // markup that never terminates is rejected in linear time (no rescan per opening)
+  const t0 = Date.now();
+  for (const open of ['<!--', '<?', '<![CDATA[', '<a b="']) assert.throws(() => parseAdm(open.repeat(500000), chna), /Malformed|too large/);
+  assert.ok(Date.now() - t0 < 2000);
   // 5.1 speaker mask
   const six = encodeWav(Array.from({ length: 6 }, () => new Float32Array(10)), 48000, { bitDepth: 24, channelMask: SPEAKER_LAYOUTS['5.1'].mask });
   assert.equal(new DataView(six.buffer).getUint32(40, true), 0x3f);

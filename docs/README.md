@@ -5,7 +5,7 @@
 | [Getting started](getting-started.md) | Install, first run, create the admin account, make a first beat |
 | [User guide](user-guide.md) | Every part of the studio: channel rack, piano roll, playlist, mixer, automation, samples, versions, settings, shortcuts |
 | [Making music with Claude (MCP)](claude-mcp.md) | Connect Claude Code / Claude Desktop, API tokens, example sessions, what `render_mix` measures |
-| [MCP tool reference](MCP.md) | All 78 tools with their parameters (generated) |
+| [MCP tool reference](MCP.md) | All 79 tools with their parameters (generated) |
 | [Spatial audio](spatial.md) | Atmos-style 3D objects, binaural monitoring, 5.1 / 7.1 / 7.1.4, object stems and ADM BWF exports |
 | [Plugins](plugins.md) | Write and install your own instruments, effects and note generators; the plugin sandbox |
 | [Docker](docker.md) | The image, docker compose, configuration, HTTPS, backups, upgrades |

@@ -60,7 +60,7 @@ Use the URL form `https://your-server/mcp?token=gtd_…`. Treat that URL like a 
 
 ## What Claude can do
 
-78 tools in nine groups — see the full [MCP reference](MCP.md):
+79 tools in nine groups — see the full [MCP reference](MCP.md):
 
 - **Projects**: status, list/create/open/duplicate/delete projects, get the song as a readable summary, update tempo,
   key, scale, swing, time signature, versions (save/list/restore), undo.

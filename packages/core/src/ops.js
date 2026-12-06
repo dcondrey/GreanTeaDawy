@@ -425,7 +425,7 @@ export function applyOp(d, op) {
         if ('length' in u) c.length = Math.max(1, Math.round(num(u.length, c.length)));
         if ('offset' in u) c.offset = Math.max(0, Math.round(num(u.offset, c.offset)));
         if ('mute' in u) c.mute = !!u.mute;
-        if (c.kind === 'audio' && ['gain', 'fadeIn', 'fadeOut', 'rate'].some((k) => k in u)) Object.assign(c, audioClipFields(u, audioClipFields(c)));
+        if (c.kind === 'audio' && ['gain', 'fadeIn', 'fadeOut', 'rate', 'insert'].some((k) => k in u)) Object.assign(c, audioClipFields(u, audioClipFields(c)));
         if ('track' in u) {
           const t = Math.round(num(u.track, c.track));
           req(t >= 0 && t < d.playlist.tracks.length, `Track ${t + 1} is out of range (${d.playlist.tracks.length} tracks)`);

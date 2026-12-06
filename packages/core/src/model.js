@@ -96,10 +96,12 @@ export const AUDIO_CLIP_LIMITS = { gain: [0, 4], rate: [0.25, 4] };
 
 /**
  * Audio clip settings: gain (linear, 1 = as recorded), fadeIn/fadeOut (ticks), rate (playback speed: 1 = original,
- * project bpm / loop bpm "repitches" a loop to the project tempo, like turntable speed).
+ * project bpm / loop bpm "repitches" a loop to the project tempo, like turntable speed), insert (mixer insert the clip
+ * plays through; 0 = straight to the master).
  */
-export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, rate: 1 }) {
+export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, rate: 1, insert: 0 }) {
   return {
+    insert: Math.max(0, Math.round(num(o.insert, base.insert ?? 0))),
     gain: num(o.gain, base.gain, ...AUDIO_CLIP_LIMITS.gain),
     fadeIn: Math.max(0, Math.round(num(o.fadeIn, base.fadeIn))),
     fadeOut: Math.max(0, Math.round(num(o.fadeOut, base.fadeOut))),

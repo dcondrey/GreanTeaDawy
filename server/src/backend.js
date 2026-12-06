@@ -10,6 +10,7 @@ import { describeSample } from './samples.js';
 import { httpError } from './errors.js';
 import { writeFileAtomic } from './fsutil.js';
 import { createFfmpeg, EXPORT_EXTENSIONS } from './ffmpeg.js';
+import { importAdm } from './admImport.js';
 
 export function safeFileName(s) {
   return String(s).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'project';
@@ -123,6 +124,15 @@ export function createLocalBackend({ store, samples, users, hub = null, user, pu
     async deleteExport(name) {
       await fs.rm(exportFilePath(store.dataDir, uidOf, name), { force: true });
     },
+    /** Import a BW64/ADM file (an upload, or a file in the user's exports) into a project; see admImport.js. */
+    async importAdm(id, { buffer, exportName, startBar } = {}) {
+      if (!buffer) {
+        try { buffer = await fs.readFile(exportFilePath(store.dataDir, uidOf, exportName)); } catch (e) { throw e.status ? e : httpError(404, `Export "${exportName}" not found`); }
+      }
+      const out = await importAdm({ buffer, name: exportName, store, samples, projectId: id, userId: uidOf, startBar });
+      hub?.pushActivity(uidOf, { source: 'mcp', projectId: id, text: `Imported ADM: ${out.objects} objects, ${out.beds} bed tracks` });
+      return out;
+    },
     /** The user's installed plugins ({ allowed, plugins: [...] }); plugins can only be installed from the studio. */
     async listPlugins() {
       return { allowed: !!plugins && pluginsAllowed(), plugins: plugins ? await plugins.list(uidOf) : [] };
@@ -185,6 +195,7 @@ export function createRemoteBackend(baseUrl, { token = '' } = {}) {
     exportFormats: () => call('GET', '/api/exports/formats'),
     convertExport: async (name, opts = {}) => (await call('POST', `/api/exports/${e(name)}/convert`, opts, { timeoutMs: 600000 })).export,
     deleteExport: (name) => call('DELETE', `/api/exports/${e(name)}`),
+    importAdm: (id, opts) => call('POST', `/api/projects/${e(id)}/import-adm`, opts, { timeoutMs: 600000 }),
     listPlugins: () => call('GET', '/api/plugins'),
     describeSample
   };

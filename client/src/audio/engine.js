@@ -568,7 +568,8 @@ export class AudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = speed;
-    const v = new Voice(this.ctx, this.clipBus(), time);
+    const out = clip.insert > 0 ? this.inserts[Math.min(clip.insert, this.inserts.length - 1)].input : this.clipBus();
+    const v = new Voice(this.ctx, out, time);
     v.add(src);
     const g = this.ctx.createGain();
     src.connect(g).connect(v.out);

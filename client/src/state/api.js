@@ -69,6 +69,12 @@ export const api = {
     fd.append('file', file, name);
     return req('POST', '/api/samples', fd, { isForm: true });
   },
+  /** A BW64/ADM file into a project: samples, 3D objects and position automation (the server does the work). */
+  importAdm: (projectId, file) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return req('POST', `/api/projects/${e(projectId)}/import-adm`, fd, { isForm: true });
+  },
   /** New audio for an existing sample (same id: every project using it hears the change). */
   replaceSampleFile: (id, blob, name = 'edit.wav') => {
     const fd = new FormData();

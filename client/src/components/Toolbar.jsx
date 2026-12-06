@@ -9,7 +9,7 @@ import { Visualizer } from './Visualizer.jsx';
 import { usePlayheadTick } from '../lib/hooks.js';
 import {
   newPattern, clonePattern, renamePattern, deletePattern, exportWav, exportAs, exportStemsFromUi, exportSpatialFromUi, exportMidi, exportProjectJson,
-  importProjectJson, importMidi
+  importProjectJson, importMidi, importAdm
 } from '../lib/actions.js';
 import { connectMidi } from '../lib/midiInput.js';
 import { APP_NAME, APP_VERSION } from '../lib/version.js';
@@ -119,6 +119,7 @@ export function Toolbar() {
     '-',
     { header: 'Import' },
     { label: 'Import MIDI into current pattern…', onClick: importMidi },
+    { label: 'Import ADM / BW64 (3D audio)…', onClick: importAdm },
     { label: 'Import project file…', onClick: importProjectJson },
     '-',
     { label: 'Settings…', onClick: () => st.openWindow('settings') },
