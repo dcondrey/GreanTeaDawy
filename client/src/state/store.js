@@ -48,7 +48,8 @@ export function defaultWindows(w = window.innerWidth, h = window.innerHeight) {
     spatial: { open: false, x: Math.max(10, W - 700), y: 50, w: Math.min(W - 20, 660), h: Math.min(H - 60, 470), z: 5, max: false },
     generate: { open: false, x: Math.max(10, W - 520), y: 80, w: Math.min(W - 20, 460), h: Math.min(H - 80, 420), z: 5, max: false },
     waveEditor: { open: false, x: 40, y: 40, w: Math.min(W - 60, 980), h: Math.min(H - 60, 540), z: 6, max: false },
-    recorder: { open: false, x: Math.max(10, W - 480), y: 60, w: Math.min(W - 20, 440), h: Math.min(H - 70, 470), z: 6, max: false }
+    recorder: { open: false, x: Math.max(10, W - 480), y: 60, w: Math.min(W - 20, 440), h: Math.min(H - 70, 470), z: 6, max: false },
+    speakers: { open: false, x: Math.max(10, (W - 720) / 2), y: 40, w: Math.min(W - 20, 720), h: Math.min(H - 60, 620), z: 6, max: false }
   };
 }
 
@@ -81,6 +82,7 @@ export const useStore = create((set, get) => ({
   samples: [],
   sampleFolders: [], // [{ id, name, count }] A–Z; samples without a folder are "Unfiled"
   editSampleId: null, // the sample open in the wave editor
+  speakersSampleId: null, // the sample the speaker window works on
   editTab: 'wave', // wave editor view: 'wave' | 'pitch'
   editorDirty: false, // the wave editor has unsaved changes
   editorSaving: false, // … and is uploading them (another sample can't be opened meanwhile)

@@ -335,3 +335,21 @@ The same list is in the studio under ◆ → Help.
 | Pitch correction: drag a note (Alt/Shift = fine), ↑ ↓, 0, B, [ ], Esc | Move it, nudge it, back to the scale, bypass, previous / next note, deselect |
 | Knobs & faders | Drag up/down (Shift = fine), wheel, double-click to reset; Tab to focus, then arrow keys, Home/End, Delete |
 | Menus | Arrow keys to move, → to open a submenu, ← to close it, Enter to choose, Esc to close |
+
+## Separate speakers
+
+Samples → ⋯ → **Separate speakers…** (WAV samples only; save other formats as WAV in the wave editor).
+
+- **Nothing but audio**: *Find speakers* clusters the voices ("Speaker 1…"). Set *Speakers* when you know the count.
+- **A script or lyrics**: paste lines like `[Ana] Welcome.` (also `Ana:` and `<v Ana>`). Without times the words are
+  aligned to the recording (English). With times (`0:12.5`, `[0:12.5]`, `0:12 --> 0:15`, SRT, VTT, LRC) they are used
+  and snapped to the nearest pause. A speaker change can be marked alone on a line: `1:12.5 [Ben]`.
+- **Separate into tracks** saves one full-length WAV per speaker (same timeline, fades at the cuts) in a folder
+  *Speakers · name*, and *Add all to the song* puts them on tracks. Overlapping speech is kept in every speaker or
+  silenced (your choice); it cannot be pulled apart.
+- **Remove music first** isolates the vocals (Spleeter) before analysis, for songs.
+
+Models are optional downloads (about 130 MB in total): an admin installs them from the window, or run
+`npm run speech:models` (`-- --all` adds the vocal model). Licences: pyannote segmentation and Spleeter MIT,
+WeSpeaker and the aligner CC-BY-4.0. `SPEECH_THREADS` (threads per analysis, default min(4, cores-1)) and
+`SPEECH_JOBS` (parallel analyses) are in [deployment](deployment.md).

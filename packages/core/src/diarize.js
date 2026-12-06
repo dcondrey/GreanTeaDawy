@@ -1,5 +1,6 @@
 // Speaker timelines: merging, naming clusters from labelled spans, overlap detection, snapping marked boundaries to quiet
 // frames and cutting speaker-isolated stems. Segments are { speaker, start, end } in seconds. Pure JS (Node and browser).
+import { parseScript } from './transcript.js';
 
 const EPS = 1e-6;
 const byStart = (a, b) => a.start - b.start || a.end - b.end;
@@ -170,4 +171,19 @@ export function isolateSpeaker(channels, sampleRate, segments, speaker, { overla
     for (let i = 0; i < length; i++) out[i] = c[i] * gain[i];
     return out;
   });
+}
+
+/** The models an analysis will touch, so they can be checked (and fetched) before the audio is decoded. */
+export function requiredSpeechModels(options) {
+  const script = options.script ? parseScript(options.script) : null;
+  const marked = options.turns?.length ? options.turns : script?.timed ? script.turns : null;
+  const need = new Set();
+  if (options.vocals) need.add('vocals');
+  if (marked) {
+    if (options.fill !== false && marked.some((t) => t.end !== null && t.end !== undefined)) need.add('segmentation').add('embedding');
+  } else if (script?.turns.length) {
+    need.add('aligner');
+    if (script.turns.some((t) => !t.speaker)) need.add('segmentation').add('embedding');
+  } else need.add('segmentation').add('embedding');
+  return [...need];
 }

@@ -170,18 +170,3 @@ export function analyzeSpeakers(bytes, options, engine) {
   }
   return result;
 }
-
-/** The models an analysis will touch, so they can be checked (and fetched) before the audio is decoded. */
-export function requiredModels(options) {
-  const script = options.script ? parseScript(options.script) : null;
-  const marked = options.turns?.length ? options.turns : script?.timed ? script.turns : null;
-  const need = new Set();
-  if (options.vocals) need.add('vocals');
-  if (marked) {
-    if (options.fill !== false && marked.some((t) => t.end !== null && t.end !== undefined)) need.add('segmentation').add('embedding');
-  } else if (script?.turns.length) {
-    need.add('aligner');
-    if (script.turns.some((t) => !t.speaker)) need.add('segmentation').add('embedding');
-  } else need.add('segmentation').add('embedding');
-  return [...need];
-}

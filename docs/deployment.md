@@ -120,3 +120,8 @@ Restore by extracting into `DATA_DIR` while the server is stopped.
 
 Pull the new version, `npm ci && npm run build`, restart. Projects are normalised on load, so older project files keep
 working.
+
+## Speech analysis
+
+`SPEECH_THREADS` (0 = automatic) and `SPEECH_JOBS` (0 = automatic) size the speaker-analysis worker pool; models live in
+`<DATA_DIR>/models`. The native engine (`sherpa-onnx-node`) has no musl build, so the Docker image is Debian-based.

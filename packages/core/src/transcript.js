@@ -37,8 +37,8 @@ const looksLikeName = (s) => s.split(' ').length <= 3 && !/[.!?,;]/.test(s);
  * - `speaker` is the last label seen (null before the first one); a line without a label continues that speaker.
  * - `start` / `end` are seconds or null. A turn with a start but no end runs to the next turn (or the end of the audio);
  *   `timed` is true when every turn has a start.
- * Put a time first ("0:12 Ana: …", "[0:12.5] …", "0:12 --> 0:15") or in brackets after a label; a bare clock value after a
- * label is text ("Ana: 10:30 is late"). A line holding only a label ("[Ana]") starts a turn that the following lines fill in;
+ * Put a time first ("0:12 Ana: …", "[0:12.5] …", "0:12 --> 0:15") or right after a [Label] ("[Ana] 0:12 …"); after a
+ * "Name:" label a bare clock value is text ("Ana: 10:30 is late") unless it is bracketed or starts a range. A line holding only a label ("[Ana]") starts a turn that the following lines fill in;
  * a time and a bracketed label alone ("1:12.5 [Ben]") mark a speaker change and keep an empty text.
  */
 export function parseScript(input) {
@@ -74,6 +74,7 @@ export function parseScript(input) {
     let start = null;
     let end = null;
     let label = null;
+    let named = false; // the label was a "Name:" (a clock time after it is more likely part of the sentence)
     const first = timeAt(rest);
     if (first) {
       start = first.v;
@@ -89,15 +90,15 @@ export function parseScript(input) {
       const nm = LEAD_NAME.exec(rest);
       if (voice) { label = cleanLabel(voice[1]); rest = rest.slice(voice[0].length); }
       else if (br && parseTimestamp(br[1]) === null) { label = cleanLabel(br[1]); rest = rest.slice(br[0].length); }
-      else if (nm && looksLikeName(cleanLabel(nm[1]))) { label = cleanLabel(nm[1]); rest = rest.slice(nm[0].length); }
+      else if (nm && looksLikeName(cleanLabel(nm[1]))) { label = cleanLabel(nm[1]); named = true; rest = rest.slice(nm[0].length); }
       else break;
     }
     if (label !== null && start === null) {
-      // after a label a time must be bracketed or open a range
+      // after a "Name:" a time must be bracketed or open a range; after [Name] or <v Name> a clock time is a timestamp
       const after = timeAt(rest);
       const sep = after && RANGE_SEP.exec(rest.slice(after.len));
       const second = sep && timeAt(rest.slice(after.len + sep[0].length));
-      if (after && (after.bracketed || second)) {
+      if (after && (after.bracketed || second || !named)) {
         start = after.v;
         rest = rest.slice(after.len);
         if (second) { end = second.v; rest = rest.slice(sep[0].length + second.len); }

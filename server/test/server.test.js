@@ -125,8 +125,8 @@ test('orphaned data (from before accounts existed) is adopted by the first admin
 });
 
 test('speakers: marked turns, script alignment and diarization become named turns and per-speaker stems (stub models)', async () => {
-  const { analyzeSpeakers, requiredModels } = await import('../src/speech/pipeline.js');
-  const { encodeWav, decodeWav } = await import('@greanteadawy/core');
+  const { analyzeSpeakers } = await import('../src/speech/pipeline.js');
+  const { encodeWav, decodeWav, requiredSpeechModels: requiredModels } = await import('@greanteadawy/core');
   const sr = 16000;
   const tone = new Float32Array(sr * 12).fill(0.5);
   tone.fill(0, sr * 4 - 800, sr * 4 + 800); // pauses where the turns change

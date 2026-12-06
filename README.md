@@ -50,6 +50,8 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 78 music-pro
 - **Spatial (Dolby Atmos-style) mixing** — make inserts 3D objects in a room (x/y/height, LFE send), move them with
   automation, monitor **binaurally** on headphones, and export binaural, **5.1 / 7.1 / 7.1.4** WAVs, object stems with
   position data or an experimental **ADM BWF** ([docs/spatial.md](docs/spatial.md)).
+- **Speaker separation** — find who speaks when, align a pasted script or mark speaker changes, and save each speaker
+  as its own WAV (optional models, see [user guide](docs/user-guide.md#separate-speakers)).
 - **Export formats** — WAV (16/24-bit), and with ffmpeg on the server MP3, AAC, Ogg Vorbis, Opus, FLAC, Apple
   Lossless, AIFF (Settings → Audio export shows what's available).
 - **Plugins** — add your own **instruments** (DSP code or multisampled), **effects** and **note generators** as `.zip`

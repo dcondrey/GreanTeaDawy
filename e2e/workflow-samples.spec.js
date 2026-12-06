@@ -355,6 +355,24 @@ test('Claude edits a sample with edit_sample: trim + normalise as new, pitch_cor
   await expect.poll(() => sampleByName('Vocal Intro').then((s) => s.rev)).toBe(2);
 });
 
+test('speakers: opens from a sample, explains the missing models and offers the install to an admin; Claude gets a clear error', async () => {
+  await upload('Interview', makeWav(1));
+  await row('Interview').getByRole('button', { name: 'More actions for Interview' }).click();
+  await menuItem(page, 'Separate speakers…');
+  const win = page.locator('[data-window="speakers"]');
+  await expect(win.getByLabel('Recording')).toContainText('Interview');
+  await expect(win.locator('.spk-models')).toContainText('not installed');
+  await expect(win.getByRole('button', { name: /Install pyannote segmentation/ })).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Find speakers' })).toBeDisabled();
+  // a script with times needs no model to be understood: the window stops asking for the aligner
+  await win.locator('.spk-script').fill('[Ana] 0:00 Hello\n[Ben] 0:05 Hi');
+  await expect(win.getByRole('button', { name: /Install Montreal/ })).toHaveCount(0);
+  await win.locator('.wbtn.close').click();
+  const sample = await sampleByName('Interview');
+  await expect(claude.call('diarize_sample', { sampleId: sample.id })).rejects.toThrow(/Missing speech model|sherpa-onnx/);
+  await expect(claude.call('diarize_sample', { sampleId: sample.id, script: '0:10 Ana: a\n0:05 Ben: b' })).rejects.toThrow(/backwards/);
+});
+
 test('no uncaught errors in the browser', async () => {
   expect(errors.filter((e) => !/favicon|Failed to load resource/.test(e))).toEqual([]);
 });

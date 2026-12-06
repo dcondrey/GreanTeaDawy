@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { requiredSpeechModels } from '@greanteadawy/core';
 import { httpError } from '../errors.js';
 import { SPEECH_MODELS, SPEECH_FEATURES, modelPaths, speechModelStatus, installSpeechModel } from './models.js';
-import { requiredModels } from './pipeline.js';
 
 const IDLE_MS = 5 * 60 * 1000;
 const JOB_TIMEOUT_MS = 60 * 60 * 1000;
@@ -122,7 +122,7 @@ export function createSpeech({ dataDir, threads = 0, jobs = 0 }) {
       if (!engineInstalled()) throw httpError(409, 'Speech analysis needs the optional sherpa-onnx-node package (npm install in the server folder, on Windows, macOS or glibc Linux).');
       let need;
       try {
-        need = requiredModels(options);
+        need = requiredSpeechModels(options);
       } catch (e) {
         throw httpError(422, e.message);
       }

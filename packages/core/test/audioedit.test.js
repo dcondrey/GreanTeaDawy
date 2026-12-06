@@ -493,6 +493,7 @@ test('scripts: bracketed labels, clock and range times, SRT/VTT cues, speaker-ch
   const { parseScript, turnsToSegments } = await import('../src/index.js');
   const row = (t) => [t.speaker, t.start, t.end, t.text];
   assert.deepEqual(parseScript('[Ana] 0:01.5 --> 0:04 Hello\n[Ben] 0:04.5 - 0:08 Hi Ana.').turns.map(row), [['Ana', 1.5, 4, 'Hello'], ['Ben', 4.5, 8, 'Hi Ana.']]);
+  assert.deepEqual(parseScript('[Ana] 0:01.5 Hello\n[Ben] 0:04 Hi').turns.map(row), [['Ana', 1.5, null, 'Hello'], ['Ben', 4, null, 'Hi']]);
   assert.deepEqual(parseScript('0:01.5 Ana: Hi\n0:04 Ben: It is 10:30 now').turns.map(row), [['Ana', 1.5, null, 'Hi'], ['Ben', 4, null, 'It is 10:30 now']]);
   assert.deepEqual(parseScript('WEBVTT\n\n00:01.000 --> 00:03.000 align:start\n<v Ana>Hello\n\n2\n00:00:04,000 --> 00:00:06,000\nBen: Hi').turns.map(row), [['Ana', 1, 3, 'Hello'], ['Ben', 4, 6, 'Hi']]);
   const marks = parseScript('0:00 [Ana]\n1:12.5 [Ben]\n[ar:Artist]\n2:30 [Ana]');

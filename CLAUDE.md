@@ -27,12 +27,14 @@ server/src/
   index.js            createServer(): express app, security headers, auth, /api, /mcp, static client, WebSocket hub
   auth/               users.js (scrypt, API tokens gtd_…), sessions.js (cookie gtd_session), http.js, routes.js
   store.js            per-user JSON project store, per-project lock, undo stack for MCP edits, versions
+  speech/             optional speaker analysis: models.js (pinned downloads), pipeline.js, worker.js, index.js (worker pool);
+                      speakerSplit.js = the sample endpoint/MCP glue; core: transcript.js (script parsing), diarize.js
   samples.js          per-user sample library + folders (folders.json), usage scan, replace (rev), WAV analysis in a worker
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)
   plugins.js zip.js sandbox.js   user plugins: store + worklet harness, hardened zip reader, generator sandbox page
-  mcp/                tools.js (server factory), tools/*.js (78 tools; production.js = groove/fills/transitions,
+  mcp/                tools.js (server factory), tools/*.js (81 tools; production.js = groove/fills/transitions,
                       export.js, spatial.js, plugins.js), guide.js (what Claude reads: notation + mixing-by-numbers),
                       prompts.js, http.js, stdio.js
 client/src/
