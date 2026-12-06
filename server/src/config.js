@@ -55,6 +55,9 @@ export function loadConfig(env = process.env) {
     ffmpegPath: env.FFMPEG_PATH || '',
     ffmpegTimeoutSec: envInt(env.FFMPEG_TIMEOUT_SEC, 300, 5, 24 * 3600),
     ffmpegMaxJobs: envInt(env.FFMPEG_MAX_JOBS, 2, 1, 64),
+    // speaker analysis (optional sherpa-onnx models): threads per native session (0 = automatic) and analyses at once (0 = automatic)
+    speechThreads: envInt(env.SPEECH_THREADS, 0, 0, 64),
+    speechJobs: envInt(env.SPEECH_JOBS, 0, 0, 8),
     // users may install plugins (admins can still switch it off in Settings → Server); "false" disables them entirely
     pluginsEnabled: !/^(false|0|off|no)$/i.test(env.PLUGINS_ENABLED || 'true')
   };
