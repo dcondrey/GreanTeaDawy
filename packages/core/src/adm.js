@@ -2,7 +2,7 @@
 // turns them into project ops. The writing side is in spatial.js (buildAdmXml / admChna).
 import { uid } from './ids.js';
 import { PPQ, STEP, MAX_INSERTS, MAX_TRACKS, ticksPerBar } from './constants.js';
-import { normalizeInsertSpatial, polarToPosition, spatialToNorm, spatialObjects, MAX_SPATIAL_OBJECTS } from './spatial.js';
+import { normalizeInsertSpatial, spatialToNorm, spatialObjects, MAX_SPATIAL_OBJECTS } from './spatial.js';
 
 const MAX_ELEMENTS = 200000;
 const MAX_DEPTH = 64;
@@ -66,10 +66,41 @@ function parseXml(xml) {
 const kids = (el, name) => el.kids.filter((k) => k.name === name);
 const kid = (el, name) => el.kids.find((k) => k.name === name);
 const txt = (el) => (el ? el.text.trim() : '');
-const seconds = (t) => {
-  const m = /^(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(t || '');
-  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
+/** ADM times: hh:mm:ss.fff, or hh:mm:ss.N`S`D (N/D seconds after the whole seconds, BS.2076-2). */
+export const admSeconds = (t) => {
+  const m = /^(-?)(\d+):(\d+):(\d+)(?:\.(\d+)(?:S(\d+))?)?/.exec(t || '');
+  if (!m) return 0;
+  const frac = m[5] === undefined ? 0 : m[6] ? Number(m[5]) / (Number(m[6]) || 1) : Number(`0.${m[5]}`);
+  return (m[1] ? -1 : 1) * (Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4]) + frac);
 };
+
+const rad = Math.PI / 180;
+const wrap = (ref, a) => ref + ((((a - ref) % 360) + 360) % 360);
+// BS.2127 section 10 sectors, anticlockwise from the right surround: [azimuth, x, y]
+const SECTORS = [[0, 0, 1], [-30, 1, 1], [-110, 1, -1], [110, -1, -1], [30, -1, 1]];
+
+/**
+ * ADM polar position (azimuth anticlockwise, elevation up, distance) to the Cartesian cube, exactly as ITU-R BS.2127
+ * section 10 maps it: the loudspeaker azimuths (±30°, ±110°) land on the cube corners, which polarToPosition (a plain
+ * projection used for MCP input) does not do.
+ */
+export function admPolarToCart(az, el, distance = 1) {
+  const top = Math.abs(el) > 30;
+  const elTilde = top ? 45 + (45 * (Math.abs(el) - 30)) / 60 : (45 * el) / 30;
+  const z = top ? distance * Math.sign(el) : Math.tan(elTilde * rad) * distance;
+  const r = top ? distance * Math.tan((90 - elTilde) * rad) : distance;
+  let at = 0;
+  for (let i = 0; i < SECTORS.length; i++) {
+    if (wrap(SECTORS[(i + 1) % SECTORS.length][0], az) <= wrap(SECTORS[(i + 1) % SECTORS.length][0], SECTORS[i][0]) + 1e-9) { at = i; break; }
+  }
+  const [leftAz, lx, ly] = SECTORS[at];
+  const [rightAz, rx, ry] = SECTORS[(at + 1) % SECTORS.length];
+  const relLeft = wrap(rightAz, leftAz);
+  const mid = (relLeft + rightAz) / 2;
+  const gainR = 0.5 + (0.5 * Math.tan((wrap(rightAz, az) - mid) * rad)) / Math.tan((rightAz - mid) * rad);
+  const p = (Math.atan2(gainR, 1 - gainR) * 2) / Math.PI;
+  return { x: r * (lx + (rx - lx) * p), y: r * (ly + (ry - ly) * p), z };
+}
 
 // common-definition front channels are not described in the file itself
 const COMMON_NAMES = { AC_00010001: 'Front Left', AC_00010002: 'Front Right', AC_00010003: 'Front Centre', AC_00010004: 'LFE' };
@@ -111,10 +142,10 @@ function parseBlock(b) {
   const cartesian = txt(kid(b, 'cartesian')) === '1' || 'X' in pos;
   const place = cartesian
     ? { x: get('X'), y: get('Y'), z: get('Z') }
-    : polarToPosition({ azimuth: -get('AZIMUTH'), elevation: get('ELEVATION'), distance: 'DISTANCE' in pos ? pos.DISTANCE : 1 }); // ADM azimuth is anticlockwise
+    : admPolarToCart(get('AZIMUTH'), get('ELEVATION'), 'DISTANCE' in pos ? pos.DISTANCE : 1);
   const { x, y, z } = normalizeInsertSpatial(place);
   const jp = kid(b, 'jumpPosition');
-  return { start: seconds(b.attrs.rtime), duration: seconds(b.attrs.duration), x, y, z, jump: !!jp && txt(jp) === '1' && !(Number(jp.attrs.interpolationLength) > 0) };
+  return { start: admSeconds(b.attrs.rtime), duration: admSeconds(b.attrs.duration), x, y, z, jump: !!jp && txt(jp) === '1' && !(Number(jp.attrs.interpolationLength) > 0) };
 }
 
 /**
@@ -133,7 +164,8 @@ export function parseAdm(axml, chna) {
   let skipped = 0;
   const seen = new Set();
   for (const row of parseChna(chna)) {
-    if (row.track < 1 || seen.has(row.track)) continue; // a track can carry several UIDs (time-shared): the first one wins
+    if (row.track < 1) continue;
+    if (seen.has(row.track)) { skipped++; continue; } // a track carrying several UIDs (time-shared): the first one wins
     seen.add(row.track);
     const tf = idx.audioTrackFormat.get(row.trackFormat);
     const sf = tf && idx.audioStreamFormat.get(txt(kid(tf, 'audioStreamFormatIDRef')));

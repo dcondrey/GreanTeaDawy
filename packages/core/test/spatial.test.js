@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   createDefaultProject, createProjectFromTemplate, applyOps, normalizeProject, summarizeProject, decodeWav, encodeWav,
   normalizeInsertSpatial, isSpatialObject, spatialObjects, speakerGains, SPEAKER_LAYOUTS, polarToPosition,
-  readWav, splitWavChannels, parseAdm, admImportOps, objectPositionAt, objectBlocks, buildAdmXml, admChna, bextChunk, admTime, spatialToNorm, spatialFromNorm, POSITION_PRESETS
+  readWav, splitWavChannels, parseAdm, admPolarToCart, admSeconds as seconds, admImportOps, objectPositionAt, objectBlocks, buildAdmXml, admChna, bextChunk, admTime, spatialToNorm, spatialFromNorm, POSITION_PRESETS
 } from '../src/index.js';
 
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
@@ -264,8 +264,14 @@ test('ADM BWF: axml references resolve, chna rows, bext, extensible WAV with chu
   const ear = readWav(readFileSync(new URL('./fixtures/ear-adm.wav', import.meta.url)));
   const earAdm = parseAdm(new TextDecoder().decode(ear.chunks.axml), ear.chunks.chna);
   assert.deepEqual(earAdm.tracks.map((t) => [t.channel, t.kind]), [[0, 'object'], [1, 'object'], [2, 'bed'], [3, 'bed']]);
-  assert.deepEqual(earAdm.tracks[0].blocks.map((b) => [b.start, b.duration, b.x + 0, b.y]), [[0, 0.125, 0, 1], [0.125, 0.125, 0.577, 1]]);
-  assert.deepEqual([earAdm.tracks[1].blocks[0].x, earAdm.tracks[1].blocks[0].z], [-0.577, 0.667]);
+  assert.equal(earAdm.skipped, 1); // track 3 carries two UIDs
+  const cube = (az, el, d = 1) => Object.values(admPolarToCart(az, el, d)).map((v) => Math.round(v * 1e3) / 1e3 + 0);
+  assert.deepEqual(earAdm.tracks[0].blocks.map((b) => [b.start, b.duration, b.x + 0, b.y, b.z]), [[0, 0.125, 0, 1, 0], [0.125, 0.125, 1, 1, 0]]);
+  assert.deepEqual([earAdm.tracks[1].blocks[0].x, earAdm.tracks[1].blocks[0].z], [-1, 1]);
+  // BS.2127 reference values computed with the EBU renderer (ear.core.objectbased.conversion)
+  assert.deepEqual([[90, 0], [45, 0], [180, 0], [0, 90], [-110, 0]].map(([az, el]) => cube(az, el)), [[-1, -0.521, 0], [-1, 0.646, 0], [0, -1, 0], [0, 0, 1], [1, -1, 0]]);
+  assert.deepEqual(cube(10, 20, 0.5), [-0.15, 0.5, 0.289]);
+  assert.equal(seconds('00:00:01.123S48000'), 1 + 123 / 48000);
   // 5.1 speaker mask
   const six = encodeWav(Array.from({ length: 6 }, () => new Float32Array(10)), 48000, { bitDepth: 24, channelMask: SPEAKER_LAYOUTS['5.1'].mask });
   assert.equal(new DataView(six.buffer).getUint32(40, true), 0x3f);

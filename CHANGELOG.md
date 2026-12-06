@@ -4,7 +4,7 @@
 
 - **ADM / BW64 import**: File → Import ADM / BW64 (3D audio)… and the `import_adm` tool read an ADM broadcast wave (e.g. from
   the Unity ADM recorder): each track becomes a mono sample, a playlist clip and a mixer insert; object tracks become 3D
-  objects with position automation. WAV reading and writing now cover RF64/BW64 (files over 4 GB).
+  objects with position automation (polar positions use the ITU-R BS.2127 mapping; checked against the EBU ADM renderer). WAV reading and writing now cover RF64/BW64 (files over 4 GB).
 - Audio clips can play through a chosen mixer insert (`insert`; 0 = master as before).
 
 ## 0.7.1 — ten new genre templates
