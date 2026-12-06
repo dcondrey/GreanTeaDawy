@@ -25,7 +25,8 @@
     "lint": "eslint .",
     "reset-password": "node server/src/cli/reset-password.js",
     "plugin:pack": "node scripts/pack-plugin.mjs",
-    "skills:pack": "node scripts/pack-skills.mjs"
+    "skills:pack": "node scripts/pack-skills.mjs",
+    "setup:ffmpeg": "node scripts/setup-ffmpeg.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
