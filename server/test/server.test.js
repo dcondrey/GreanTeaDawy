@@ -155,10 +155,25 @@ test('speakers: marked turns, script alignment and diarization become named turn
   const ana = decodeWav(aligned.stems.find((s) => s.speaker === 'Ana').wav).channels[0];
   assert.equal(ana.length, tone.length);
   assert.ok(Math.abs(ana[sr * 0.7] - 0.5) < 1e-3 && ana[sr * 2] === 0);
+  // at most 32 tracks: those of the speakers who talk most
+  const crowd = analyzeSpeakers(wav, { turns: Array.from({ length: 33 }, (_, i) => ({ speaker: `P${i}`, start: i * 0.3 })), isolate: true, snap: false }, engine);
+  assert.deepEqual([crowd.stems.length, crowd.stems[0].speaker], [32, 'P32']);
+  assert.match(crowd.warnings.at(-1), /33 speakers were found; only the 32/);
   assert.throws(() => analyzeSpeakers(wav, { script }, { ...engine, aligner: () => ({ align: () => [] }) }), /placed 0 of 5/);
   assert.deepEqual(requiredModels({ script }), ['aligner']);
   assert.deepEqual(requiredModels({ script: '0:01 Ana: hi\n0:05 Ben: yo' }), []);
   assert.deepEqual(requiredModels({ vocals: true }).sort(), ['embedding', 'segmentation', 'vocals']);
+});
+
+test('speech worker pool: a worker that dies fails only its own job, and the queue goes on', async () => {
+  const { createWorkerPool } = await import('../src/speech/index.js');
+  const { Worker } = await import('node:worker_threads');
+  const code = `const { parentPort } = require('node:worker_threads');
+parentPort.on('message', (m) => (m.crash ? process.exit(3) : parentPort.postMessage({ id: m.id, n: m.n })));`;
+  const pool = createWorkerPool(() => new Worker(code, { eval: true }), 1);
+  const jobs = [pool.run({ crash: true }), pool.run({ n: 2 }), pool.run({ n: 3 })];
+  await assert.rejects(jobs[0], /stopped unexpectedly \(exit 3\)/);
+  assert.deepEqual((await Promise.all(jobs.slice(1))).map((m) => m.n), [2, 3]);
 });
 
 test('speakers: REST and MCP report missing models, reject non-WAV and foreign samples', async () => {
@@ -170,9 +185,25 @@ test('speakers: REST and MCP report missing models, reject non-WAV and foreign s
   const up = await user.post('/api/samples', fd);
   const missing = await user.post(`/api/samples/${up.body.id}/speakers`, {});
   assert.equal(missing.status, 409);
-  assert.match(missing.body.error, /speech:models|Missing speech model/);
+  assert.match(missing.body.error, st.engine ? /Missing speech model/ : /sherpa-onnx-node/);
   assert.equal((await user.post(`/api/samples/${up.body.id}/speakers`, { numSpeakers: 99 })).status, 400);
   assert.equal((await user.post(`/api/samples/${up.body.id}/speakers`, { script: '0:10 Ana: a\n0:05 Ben: b' })).status, 422);
+  if (st.engine) {
+    // marked turns need no model: each speaker becomes a sample, handed over through files that are gone afterwards
+    // (with a crash's day-old leftovers; another process's fresh files stay)
+    const stemsDir = path.join(srv.dataDir, 'tmp', 'speech');
+    await fs.mkdir(stemsDir, { recursive: true });
+    const dayOld = new Date(Date.now() - 2 * 86400e3);
+    await fs.writeFile(path.join(stemsDir, 'old-1.wav'), 'left over');
+    await fs.utimes(path.join(stemsDir, 'old-1.wav'), dayOld, dayOld);
+    await fs.writeFile(path.join(stemsDir, 'other-1.wav'), 'in use');
+    const split = await user.post(`/api/samples/${up.body.id}/speakers`, { turns: [{ speaker: 'Ana', start: 0 }, { speaker: 'Ben', start: 0.7 }], isolate: true, snap: false });
+    assert.equal(split.status, 200);
+    assert.deepEqual(split.body.stems.map((s) => s.speaker), ['Ana', 'Ben']);
+    assert.deepEqual(await fs.readdir(stemsDir), ['other-1.wav']);
+    for (const s of split.body.stems) await user.del(`/api/samples/${s.sampleId}`);
+    await user.del(`/api/samples/folders/${split.body.folder.id}`);
+  }
   assert.equal((await user.post('/api/samples/smp_nope/speakers', {})).status, 404);
   const other = agent(srv.base);
   await srv.users.create({ username: 'other', password: 'other-pass-123', role: 'user' });

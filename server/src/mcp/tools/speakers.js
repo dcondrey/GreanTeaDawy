@@ -58,7 +58,7 @@ export function registerSpeakerTools({ tool, backend }) {
 
   tool('isolate_speakers', {
     title: 'Isolate speakers',
-    description: 'Voice separation by speaker: does what diarize_sample does, then saves one new sample per speaker in a folder of their own. Each is the full length of the original with only that person\'s turns (short fades at the cuts), so they stay in sync when placed at the same bar. Works on mono or stereo WAV samples; give a script or marked turns for the best names and boundaries. Speech that overlaps cannot be pulled apart: it stays in every involved speaker\'s track (or is dropped with overlap=drop). With vocals=true the music is removed first. Place the results with add_audio_clip.',
+    description: 'Voice separation by speaker: does what diarize_sample does, then saves one new sample per speaker (at most 32: those who talk most) in a folder of their own. Each is the full length of the original with only that person\'s turns (short fades at the cuts), so they stay in sync when placed at the same bar. Works on mono or stereo WAV samples; give a script or marked turns for the best names and boundaries. Speech that overlaps cannot be pulled apart: it stays in every involved speaker\'s track (or is dropped with overlap=drop). With vocals=true the music is removed first. Place the results with add_audio_clip.',
     inputSchema: { ...speakerInput, bitDepth: z.union([z.literal(16), z.literal(24)]).optional().describe('Default 24') },
     annotations: A.edit
   }, async (args) => {

@@ -27,7 +27,8 @@ server/src/
   index.js            createServer(): express app, security headers, auth, /api, /mcp, static client, WebSocket hub
   auth/               users.js (scrypt, API tokens gtd_…), sessions.js (cookie gtd_session), http.js, routes.js
   store.js            per-user JSON project store, per-project lock, undo stack for MCP edits, versions
-  speech/             optional speaker analysis: models.js (pinned downloads), pipeline.js, worker.js, index.js (worker pool);
+  speech/             optional speaker analysis: models.js (pinned downloads), pipeline.js, worker.js (writes isolated tracks
+                      to <DATA_DIR>/tmp/speech, one in memory at a time), index.js (worker pool);
                       core: transcript.js (script parsing), diarize.js
   speakerSplit.js     speaker analysis of a library sample (the REST endpoint/MCP glue; isolated speakers → new samples)
   samples.js          per-user sample library + folders (folders.json), usage scan, replace (rev), WAV analysis in a worker

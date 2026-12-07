@@ -508,7 +508,7 @@ test('scripts: bracketed labels, clock and range times, SRT/VTT cues, speaker-ch
 });
 
 test('speaker timelines: overlaps, cluster naming, snapping to quiet frames, isolated stems', async () => {
-  const { overlapRegions, matchSpeakers, mergeSegments, levelEnvelope, snapSegments, isolateSpeaker } = await import('../src/index.js');
+  const { overlapRegions, matchSpeakers, mergeSegments, levelEnvelope, snapSegments, isolateSpeaker, segmentGain } = await import('../src/index.js');
   const segs = [{ speaker: 'a', start: 0, end: 4 }, { speaker: 'b', start: 3, end: 6 }, { speaker: 'a', start: 5, end: 8 }];
   assert.deepEqual(overlapRegions(segs).map((o) => [o.start, o.end, o.speakers.join()]), [[3, 4, 'a,b'], [5, 6, 'b,a']]);
   assert.deepEqual(mergeSegments([{ speaker: 'a', start: 0, end: 1 }, { speaker: 'a', start: 1.2, end: 2 }, { speaker: 'a', start: 5, end: 5.05 }], { gap: 0.3, min: 0.1 }), [{ speaker: 'a', start: 0, end: 2 }]);
@@ -530,4 +530,10 @@ test('speaker timelines: overlaps, cluster naming, snapping to quiet frames, iso
   assert.equal(stems[1][0][SR * 1.75], 0.5); // an overlap stays in both stems…
   const dropped = isolateSpeaker([x], SR, [{ speaker: 'a', start: 0, end: 2 }, { speaker: 'b', start: 1.5, end: 4 }], 'a', { overlap: 'drop', pad: 0 });
   assert.equal(dropped[0][SR * 1.75], 0); // …unless asked to drop it
+  // 20000 marked turns over the same stretch cost one pass (not one each) and fade like their union
+  const many = Array.from({ length: 20000 }, (_, i) => ({ speaker: 'a', start: i * 1e-4, end: 60 }));
+  const t0 = Date.now();
+  const gain = segmentGain(SR * 60, SR, many);
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+  assert.deepEqual(gain, segmentGain(SR * 60, SR, [{ speaker: 'a', start: 0, end: 60 }]));
 });

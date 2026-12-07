@@ -65,8 +65,9 @@ export async function analyzeSampleSpeakers({ samples, speech, userId, sampleId,
   try {
     folder = await samples.addFolder(userId, `Speakers · ${item.name}`, { unique: true }).catch(() => null);
     for (const s of stems) {
+      // one track in memory at a time: each is as long as the original
       const added = await samples.add({
-        buffer: s.wav, originalName: `${item.name} - ${s.speaker}.wav`, mime: 'audio/wav', ownerId: userId,
+        buffer: await fs.readFile(s.file), originalName: `${item.name} - ${s.speaker}.wav`, mime: 'audio/wav', ownerId: userId,
         folderId: folder?.id ?? null, name: `${item.name} - ${s.speaker}`
       });
       made.push(added);
@@ -76,6 +77,8 @@ export async function analyzeSampleSpeakers({ samples, speech, userId, sampleId,
     await samples.removeMany(made.map((m) => m.id), userId).catch(() => {});
     if (folder) await samples.removeFolder(folder.id, userId).catch(() => {});
     throw e;
+  } finally {
+    await Promise.all(stems.map((s) => fs.rm(s.file, { force: true })));
   }
   out.folder = folder ? { id: folder.id, name: folder.name } : null;
   return out;

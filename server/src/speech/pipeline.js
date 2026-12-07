@@ -8,6 +8,7 @@ import {
 const ANALYSIS_RATE = 16000;
 const HOP = 0.01;
 export const MAX_SECONDS = 3 * 3600;
+const MAX_STEMS = 32;
 // apostrophes only inside a word ("rock'n'roll"); trimming them off afterwards with /'+$/ is quadratic on a long run
 const WORD = /[\p{L}\p{N}]+(?:'+[\p{L}\p{N}]+)*/gu;
 
@@ -108,9 +109,11 @@ function nameFromClusters(turns, clusters) {
 
 /**
  * options: { script, turns, numSpeakers, threshold, precise, vocals, isolate, overlap, snap, fill, bitDepth }
- * Returns { mode, duration, sampleRate, speakers, segments, overlaps, turns?, stems: [{ speaker, wav }] }.
+ * Returns { mode, duration, sampleRate, speakers, segments, overlaps, turns?, stems }. With `isolate`, each speaker's WAV
+ * (at most MAX_STEMS, the ones who talk most) goes to `save(speaker, wav, n)` as soon as it is made, and `stems` lists what
+ * it returns; by default that is { speaker, wav }.
  */
-export function analyzeSpeakers(bytes, options, engine) {
+export function analyzeSpeakers(bytes, options, engine, save = (speaker, wav) => ({ speaker, wav })) {
   const wav = decodeWav(bytes);
   const { sampleRate } = wav;
   const length = wav.channels[0].length;
@@ -164,10 +167,13 @@ export function analyzeSpeakers(bytes, options, engine) {
     stems: []
   };
   if (options.isolate) {
-    for (const { speaker } of result.speakers) {
+    // every track is as long as the original: a cap keeps 20000 one-word "speakers" from filling the disk
+    const kept = result.speakers.slice(0, MAX_STEMS);
+    if (kept.length < result.speakers.length) warnings.push(`${result.speakers.length} speakers were found; only the ${MAX_STEMS} who talk most were saved as tracks`);
+    kept.forEach(({ speaker }, i) => {
       const stem = isolateSpeaker(channels, sampleRate, segments, speaker, { overlap: options.overlap === 'drop' ? 'drop' : 'keep' });
-      result.stems.push({ speaker, wav: encodeWav(stem, sampleRate, { bitDepth: options.bitDepth === 16 ? 16 : 24, dither: false }) });
-    }
+      result.stems.push(save(speaker, encodeWav(stem, sampleRate, { bitDepth: options.bitDepth === 16 ? 16 : 24, dither: false }), i + 1));
+    });
   }
   return result;
 }

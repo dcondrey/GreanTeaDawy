@@ -344,9 +344,9 @@ Samples → ⋯ → **Separate speakers…** (WAV samples only; save other forma
 - **A script or lyrics**: paste lines like `[Ana] Welcome.` (also `Ana:` and `<v Ana>`). Without times the words are
   aligned to the recording (English). With times (`0:12.5`, `[0:12.5]`, `0:12 --> 0:15`, SRT, VTT, LRC) they are used
   and snapped to the nearest pause. A speaker change can be marked alone on a line: `1:12.5 [Ben]`.
-- **Separate into tracks** saves one full-length WAV per speaker (same timeline, fades at the cuts) in a folder
-  *Speakers · name*, and *Add all to the song* puts them on tracks. Overlapping speech is kept in every speaker or
-  silenced (your choice); it cannot be pulled apart.
+- **Separate into tracks** saves one full-length WAV per speaker (same timeline, fades at the cuts; at most 32, those
+  who talk most) in a folder *Speakers · name*, and *Add all to the song* puts them on tracks. Overlapping speech is
+  kept in every speaker or silenced (your choice); it cannot be pulled apart.
 - **Remove music first** isolates the vocals (Spleeter) before analysis, for songs.
 
 Models are optional downloads (about 130 MB in total): an admin installs them from the window, or run

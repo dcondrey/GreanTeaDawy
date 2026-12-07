@@ -1,4 +1,6 @@
 // Worker thread: owns the native speech sessions (loaded once, reused by every job on this worker) and runs analyses.
+import fs from 'node:fs';
+import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createRequire } from 'node:module';
 import { resampleChannels } from '@greanteadawy/core';
@@ -71,11 +73,17 @@ function makeEngine(paths) {
   };
 }
 
-parentPort.on('message', ({ id, bytes, options, paths }) => {
+// `stems`: { dir, tag } when speakers are isolated. Each track is written to a file as soon as it is made, so one is in
+// memory at a time however many people talk; the service removes the files (also those of a failed job).
+parentPort.on('message', ({ id, bytes, options, paths, stems }) => {
   try {
-    const result = analyzeSpeakers(new Uint8Array(bytes), options, makeEngine(paths));
-    const transfer = result.stems.map((s) => s.wav.buffer);
-    parentPort.postMessage({ id, ok: true, result }, transfer);
+    const save = stems ? (speaker, wav, n) => {
+      const file = path.join(stems.dir, `${stems.tag}-${n}.wav`);
+      fs.writeFileSync(file, wav);
+      return { speaker, file };
+    } : undefined;
+    const result = analyzeSpeakers(new Uint8Array(bytes), options, makeEngine(paths), save);
+    parentPort.postMessage({ id, ok: true, result });
   } catch (e) {
     parentPort.postMessage({ id, ok: false, error: e.message, code: e.code, model: e.model });
   }

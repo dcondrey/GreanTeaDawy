@@ -135,12 +135,19 @@ export function snapSegments(segments, env, hop = 0.01, { radius = 0.35, joined 
 
 /**
  * A 0..1 gain per sample that is 1 inside the segments (widened by `pad` seconds each side) and ramps with a raised-cosine
- * fade of `fade` seconds at every edge; a pass over each segment, however many there are.
+ * fade of `fade` seconds at every edge. Segments that overlap or touch are joined first: however many marked turns cover
+ * the same stretch, the audio is passed over once.
  */
 export function segmentGain(length, sampleRate, segments, { fade = 0.01, pad = 0.03 } = {}) {
   const gain = new Float32Array(length);
   const f = Math.max(0, Math.round(fade * sampleRate));
-  for (const s of segments) {
+  const spans = [];
+  for (const s of [...segments].sort(byStart)) {
+    const last = spans[spans.length - 1];
+    if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
+    else spans.push({ start: s.start, end: s.end });
+  }
+  for (const s of spans) {
     const a = Math.max(0, Math.floor((s.start - pad) * sampleRate));
     const b = Math.min(length, Math.ceil((s.end + pad) * sampleRate));
     if (b <= a) continue;

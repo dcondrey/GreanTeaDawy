@@ -5,7 +5,7 @@
 - **Separate speakers** (Samples → ⋯ → *Separate speakers…*, MCP `speech_status` / `diarize_sample` / `isolate_speakers`):
   who speaks when (pyannote segmentation + WeSpeaker embeddings), a pasted script or lyrics aligned to the audio
   (English forced alignment) or used with its own times, speaker-change marks (`1:12.5 [Ben]`), SRT/VTT/LRC input, and
-  one full-length WAV per speaker with fades at the cuts. Optional vocal separation (Spleeter) for songs.
+  one full-length WAV per speaker (up to 32) with fades at the cuts. Optional vocal separation (Spleeter) for songs.
 - Models are optional downloads (`npm run speech:models`, or the admin in the window) into `<DATA_DIR>/models`, checked
   against pinned SHA-256. Needs `sherpa-onnx-node` (optional dependency; glibc, macOS, Windows). `SPEECH_THREADS`,
   `SPEECH_JOBS` tune the worker pool.
