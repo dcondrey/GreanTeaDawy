@@ -172,6 +172,11 @@ test('sample folders, search, move, replace and usage-aware delete', async () =>
   assert.equal((await user.post('/api/samples/folders', { name: 'Unfiled' })).status, 400);
   assert.equal((await user.post('/api/samples/folders', { name: '' })).status, 400);
   assert.equal((await user.post('/api/samples/folders', { name: 'x'.repeat(41) })).status, 400);
+  // folders the server makes for imports and speaker splits are shortened to fit and numbered instead of refused
+  const owner = srv.users.findByUsername('producer').id;
+  const made = [await srv.samples.addFolder(owner, 'drums', { unique: true }), await srv.samples.addFolder(owner, 'y'.repeat(60), { unique: true })];
+  assert.deepEqual(made.map((f) => f.name), ['drums (2)', 'y'.repeat(40)]);
+  for (const f of made) await srv.samples.removeFolder(f.id, owner);
   const kick = await upload('Kick Dark', { folderId: drums.id });
   assert.equal(kick.folderId, drums.id);
   assert.equal(kick.rev, 1);

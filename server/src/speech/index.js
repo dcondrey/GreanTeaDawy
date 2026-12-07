@@ -44,6 +44,7 @@ export function createSpeech({ dataDir, threads = 0, jobs = 0 }) {
       const i = idle.indexOf(worker);
       if (i >= 0) idle.splice(i, 1);
       busy.delete(worker);
+      pump(); // a worker that crashed or timed out frees its slot: queued jobs must not wait for the next request
     });
     return worker;
   }
@@ -82,7 +83,9 @@ export function createSpeech({ dataDir, threads = 0, jobs = 0 }) {
     worker.on('message', onMessage);
     worker.once('error', onError);
     worker.once('exit', onExit);
-    worker.postMessage({ id, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), options, paths });
+    // the copy is the worker's: transfer it instead of cloning it again (samples go up to 1.5 GB)
+    const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    worker.postMessage({ id, bytes: copy, options, paths }, [copy]);
   }
 
   function workerError(m) {

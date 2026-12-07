@@ -28,7 +28,8 @@ server/src/
   auth/               users.js (scrypt, API tokens gtd_…), sessions.js (cookie gtd_session), http.js, routes.js
   store.js            per-user JSON project store, per-project lock, undo stack for MCP edits, versions
   speech/             optional speaker analysis: models.js (pinned downloads), pipeline.js, worker.js, index.js (worker pool);
-                      speakerSplit.js = the sample endpoint/MCP glue; core: transcript.js (script parsing), diarize.js
+                      core: transcript.js (script parsing), diarize.js
+  speakerSplit.js     speaker analysis of a library sample (the REST endpoint/MCP glue; isolated speakers → new samples)
   samples.js          per-user sample library + folders (folders.json), usage scan, replace (rev), WAV analysis in a worker
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools

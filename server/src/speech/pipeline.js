@@ -8,7 +8,8 @@ import {
 const ANALYSIS_RATE = 16000;
 const HOP = 0.01;
 export const MAX_SECONDS = 3 * 3600;
-const WORD = /[\p{L}\p{N}']+/gu;
+// apostrophes only inside a word ("rock'n'roll"); trimming them off afterwards with /'+$/ is quadratic on a long run
+const WORD = /[\p{L}\p{N}]+(?:'+[\p{L}\p{N}]+)*/gu;
 
 const fail = (message, code = 'ESPEECH') => Object.assign(new Error(message), { code });
 
@@ -50,8 +51,8 @@ function diarize(engine, signal, { numSpeakers, threshold, precise }) {
 /** Script words in order, with the turn each came from. */
 function scriptWords(turns) {
   const words = [];
-  turns.forEach((t, i) => { for (const w of t.text.toLowerCase().match(WORD) ?? []) words.push({ word: w.replace(/^'+|'+$/g, ''), turn: i }); });
-  return words.filter((w) => w.word);
+  turns.forEach((t, i) => { for (const word of t.text.toLowerCase().match(WORD) ?? []) words.push({ word, turn: i }); });
+  return words;
 }
 
 /** Turn times from forced alignment: first word start .. last word end of each turn. */

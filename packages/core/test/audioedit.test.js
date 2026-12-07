@@ -503,6 +503,8 @@ test('scripts: bracketed labels, clock and range times, SRT/VTT cues, speaker-ch
   assert.deepEqual(plain.turns.map((t) => [t.speaker, t.text]), [['Ana', 'Hello. How are you?'], ['Ben', 'Fine.']]);
   assert.throws(() => parseScript('0:10 Ana: a\n0:05 Ben: b'), /backwards/);
   assert.throws(() => parseScript('x'.repeat(1_000_001)), /too long/);
+  // a tail that only looks like cue settings stays text, without exponential backtracking
+  assert.equal(parseScript(`0:01 --> 0:02 ${'ab:'.repeat(40)} !`).turns[0].text, `${'ab:'.repeat(40)} !`);
 });
 
 test('speaker timelines: overlaps, cluster naming, snapping to quiet frames, isolated stems', async () => {

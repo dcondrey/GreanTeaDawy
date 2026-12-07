@@ -4,7 +4,6 @@ import path from 'node:path';
 import { httpError } from './errors.js';
 
 const MAX_SAMPLE_BYTES = 1536 * 1024 * 1024;
-const FOLDER_NAME = 40;
 
 function cleanTurns(turns) {
   if (turns === undefined || turns === null) return undefined;
@@ -64,7 +63,7 @@ export async function analyzeSampleSpeakers({ samples, speech, userId, sampleId,
   const made = [];
   let folder = null;
   try {
-    folder = await samples.addFolder(userId, `Speakers · ${item.name}`.slice(0, FOLDER_NAME)).catch(() => null);
+    folder = await samples.addFolder(userId, `Speakers · ${item.name}`, { unique: true }).catch(() => null);
     for (const s of stems) {
       const added = await samples.add({
         buffer: s.wav, originalName: `${item.name} - ${s.speaker}.wav`, mime: 'audio/wav', ownerId: userId,

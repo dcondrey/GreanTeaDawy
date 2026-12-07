@@ -82,7 +82,9 @@ export function parseScript(input) {
       const sep = RANGE_SEP.exec(rest);
       const second = sep && timeAt(rest.slice(sep[0].length));
       if (second) { end = second.v; rest = rest.slice(sep[0].length + second.len); }
-      if (isVtt || end !== null) rest = rest.replace(/^\s*(?:[a-z]+:\S+\s*)+$/i, ''); // VTT cue settings
+      // VTT cue settings; whitespace must separate them (a pattern that lets `\S+` run into the next setting backtracks
+      // exponentially on a tail like "ab:ab:ab:… !")
+      if (isVtt || end !== null) rest = rest.replace(/^\s*[a-z]+:\S+(?:\s+[a-z]+:\S+)*\s*$/i, '');
     }
     for (let guard = 0; guard < 3 && label === null; guard++) {
       const voice = LEAD_VOICE.exec(rest);
