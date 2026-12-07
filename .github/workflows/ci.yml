@@ -7,21 +7,29 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest Node that package.json "engines" allows, and the one the Docker image runs
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: npm
       # ffmpeg: the export tests convert to every format (they skip the real-ffmpeg part without it)
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      # the browser tests once, on the Docker image's Node
+      - if: matrix.node == 24
+        run: npx playwright install --with-deps chromium
+      - if: matrix.node == 24
+        run: npm run test:e2e
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() && matrix.node == 24
         with:
           name: playwright-traces
           path: test-results/
