@@ -138,7 +138,7 @@ ids and API tokens, origin/host checks, CSP, rate limits, setup code for exposed
 - **Library** (`server/src/samples.js`): `samples/index.json` (the samples, `folderId` null = unfiled, `rev` = audio
   revision) and `samples/folders.json` (per-user folders). `sampleUsage` scans the user's projects for sampler channels
   (`params.sampleId`) and audio clips (`refId`). Replacing a sample's audio keeps its id and bumps `rev`; sample files
-  are cached as immutable, so clients request `/api/samples/:id/file?v=<rev>` (`sampleFileUrl` in `audio/engine.js`)
+  are cached as immutable, so clients request `/api/samples/:id/file?v=<rev>` (`sampleFileUrl` in `audio/samples.js`)
   and the engine drops decoded audio whose revision changed (`syncSampleLibrary`).
 - **Editing** is pure JS in `packages/core`: `audioedit.js` (clips `{ sampleRate, channels }`, every operation returns a
   new clip — the wave editor keeps old ones for undo; `applyEdit` runs a named operation as Claude sends it) and

@@ -38,7 +38,8 @@ server/src/
 client/src/
   state/store.js      zustand store: auth, project (optimistic ops + undo/redo), UI windows/prefs
   state/sync.js       WebSocket client: outbox, acks/rejects, resync, remote ops, jobs, deleted-project recovery
-  audio/              engine.js (graph + lookahead Transport), instruments.js, effects.js, render.js (offline),
+  audio/              engine.js (graph; its methods from samples.js = sample loading/revisions, mixerSync.js = inserts,
+                      effects, channel strips), transport.js (lookahead Transport), instruments.js, effects.js, render.js (offline),
                       band.js + models.js + modelPool.js/modelWorker.js (physical models pre-rendered in workers),
                       world.js (flutes, beatbox, Indian & East Asian voices; their strings are models.js models),
                       spatial.js (SpatialRig: binaural / speakers / objects), plugins.js (plugin voices & effects),

@@ -42,7 +42,7 @@ export class SampleMethods {
     if (this.sampleFailed.has(id)) return Promise.reject(new Error(`sample ${id} unavailable`));
     const rev = sampleRev(id);
     this.sampleRevs.set(id, rev);
-    const p = fetch(this.sampleUrl(id))
+    const p = fetch(sampleFileUrl(id))
       .then((r) => { if (!r.ok) throw new Error(`sample ${id}: ${r.status}`); return r.arrayBuffer(); })
       .then((ab) => this.ctx.decodeAudioData(ab))
       .then((buf) => {

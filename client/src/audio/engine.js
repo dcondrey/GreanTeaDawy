@@ -30,7 +30,6 @@ export class AudioEngine {
     this.samples = new Map();
     this.sampleLoads = new Map();
     this.sampleRevs = new Map(); // id -> the revision of the audio decoded (or loading) here
-    this.sampleUrl = sampleFileUrl;
     this.automated = new Set();
     this.sampleFailed = new Set();
     this.metronome = false;
