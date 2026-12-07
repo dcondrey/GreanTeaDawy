@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { objectPositionAt, encodeWav, buildAdmXml, admChna } from '@greanteadawy/core';
 import { startServer, agent, mcpClient, callTool, openSocket, makeWav } from './helpers.js';
+import { planAdmImport } from '../src/admImport.js';
 
 let srv;
 let user;
@@ -152,4 +153,8 @@ test('ADM import: a BW64 upload becomes samples, 3D objects and position automat
   assert.ok(p.automations.some((a) => a.target.index === fly && a.target.param === 'spatialX'));
   assert.equal(p.playlist.clips.find((c) => c.kind === 'audio' && c.insert === fly)?.insert, fly);
   assert.equal((await user.get('/api/samples')).body.filter((s) => s.name === 'Fly').length, 1);
+  // the same file again goes into a numbered folder; NUL padding after the metadata is dropped in linear time
+  assert.equal((await send(wav)).body.folder, `${r.body.folder} (2)`);
+  const padded = encodeWav([tone(0.1), tone(0.2), tone(0.3)], 4800, { bitDepth: 24, channelMask: 0, chunks: [{ id: 'chna', data: admChna(1) }, { id: 'axml', data: new TextEncoder().encode(`${xml}${'\0'.repeat(1_000_000)} `) }] });
+  assert.equal(planAdmImport(padded).adm.tracks.filter((t) => t.kind === 'object').length, 1);
 });

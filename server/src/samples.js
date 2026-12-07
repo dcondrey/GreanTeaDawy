@@ -388,9 +388,25 @@ export class SampleLibrary extends EventEmitter {
     return raw;
   }
 
-  async addFolder(ownerId, name) {
+  /** `name` shortened to fit, or the first free "name (n)". */
+  freeFolderName(name, ownerId) {
+    for (let n = 1; ; n++) {
+      const suffix = n > 1 ? ` (${n})` : '';
+      try {
+        return this.folderName(cleanName(name, MAX_FOLDER_NAME - suffix.length) + suffix, ownerId);
+      } catch (e) {
+        if (e.status !== 409 || n > MAX_FOLDERS) throw e;
+      }
+    }
+  }
+
+  /**
+   * A new folder. `unique` (folders the server makes for imports and splits): the name is shortened to fit and numbered
+   * when it's taken ("Name (2)"), so a clash doesn't leave the new samples unfiled.
+   */
+  async addFolder(ownerId, name, { unique = false } = {}) {
     if (!ownerId) throw new Error('addFolder() needs an ownerId');
-    const clean = this.folderName(name, ownerId);
+    const clean = unique ? this.freeFolderName(name, ownerId) : this.folderName(name, ownerId);
     if (this.folders.filter((f) => f.ownerId === ownerId).length >= MAX_FOLDERS) throw httpError(400, `You can have at most ${MAX_FOLDERS} folders`);
     const folder = { id: uid('fld'), ownerId, name: clean, createdAt: new Date().toISOString() };
     this.folders.push(folder);

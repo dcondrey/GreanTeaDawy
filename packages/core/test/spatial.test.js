@@ -266,6 +266,20 @@ test('ADM BWF: axml references resolve, chna rows, bext, extensible WAV with chu
   assert.deepEqual(parseAdm('<r/>', objRow).tracks, []);
   assert.equal(parseAdm('<r/>', objRow).skipped, 1);
   assert.equal(parseAdm('<audioProgramme audioProgrammeName="a&constructor;b"/>', new Uint8Array(4)).title, 'a&constructor;b');
+  const chnaRows = (formats) => {
+    const c = new Uint8Array(4 + formats.length * 40);
+    const v = new DataView(c.buffer);
+    v.setUint16(2, formats.length, true);
+    formats.forEach((f, i) => { v.setUint16(4 + i * 40, i + 1, true); c.set(new TextEncoder().encode(f), 18 + i * 40); });
+    return c;
+  };
+  // a channel format id named like an Object.prototype member is no common definition
+  const proto = '<audioTrackFormat audioTrackFormatID="AT_00010009_01"><audioStreamFormatIDRef>AS_1</audioStreamFormatIDRef></audioTrackFormat><audioStreamFormat audioStreamFormatID="AS_1"><audioChannelFormatIDRef>constructor</audioChannelFormatIDRef></audioStreamFormat>';
+  assert.deepEqual(parseAdm(proto, chnaRows(['AT_00010009_01'])).tracks.map((t) => [t.name, t.pan]), [['Track 1', 0]]);
+  // rows sharing one channel format can't multiply the parse: together they may look into no more than the XML may hold
+  const shared = `<audioTrackFormat audioTrackFormatID="AT_00031001_01"><audioStreamFormatIDRef>AS_00031001</audioStreamFormatIDRef></audioTrackFormat><audioStreamFormat audioStreamFormatID="AS_00031001"><audioChannelFormatIDRef>AC_00031001</audioChannelFormatIDRef></audioStreamFormat><audioChannelFormat audioChannelFormatID="AC_00031001" typeLabel="0003">${'<audioBlockFormat/>'.repeat(20000)}</audioChannelFormat>`;
+  assert.equal(parseAdm(shared, chnaRows(['AT_00031001_01'])).tracks[0].blocks.length, 20000);
+  assert.throws(() => parseAdm(shared, chnaRows(Array(11).fill('AT_00031001_01'))), /too large/);
   // a file written by the EBU ADM renderer's tooling (polar positions, a shared track, a DirectSpeakers bed)
   const ear = readWav(readFileSync(new URL('./fixtures/ear-adm.wav', import.meta.url)));
   const earAdm = parseAdm(new TextDecoder().decode(ear.chunks.axml), ear.chunks.chna);

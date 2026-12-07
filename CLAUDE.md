@@ -29,6 +29,7 @@ server/src/
   auth/               users.js (scrypt, API tokens gtd_…), sessions.js (cookie gtd_session), http.js, routes.js
   store.js            per-user JSON project store, per-project lock, undo stack for MCP edits, versions
   samples.js          per-user sample library + folders (folders.json), usage scan, replace (rev), WAV analysis in a worker
+  admImport.js        BW64/ADM import: planAdmImport (parse + check, changes nothing), then samples, folder and ops
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)

@@ -163,26 +163,34 @@ export function parseAdm(axml, chna) {
   const tracks = [];
   let skipped = 0;
   const seen = new Set();
+  // Rows may share formats, so together they may look into no more elements than the XML may hold: a small chna that
+  // points thousands of tracks at one huge channel format must not multiply the parse (and the automation made from it).
+  let budget = MAX_ELEMENTS;
+  const look = (el) => {
+    if (el && (budget -= el.kids.length) < 0) throw new Error('ADM metadata is too large');
+    return el;
+  };
   for (const row of parseChna(chna)) {
     if (row.track < 1) continue;
     if (seen.has(row.track)) { skipped++; continue; } // a track carrying several UIDs (time-shared): the first one wins
     seen.add(row.track);
-    const tf = idx.audioTrackFormat.get(row.trackFormat);
-    const sf = tf && idx.audioStreamFormat.get(txt(kid(tf, 'audioStreamFormatIDRef')));
+    const tf = look(idx.audioTrackFormat.get(row.trackFormat));
+    const sf = tf && look(idx.audioStreamFormat.get(txt(kid(tf, 'audioStreamFormatIDRef'))));
     // AT_00030001_01 → AC_00030001 when the stream format is missing
     const cfId = (sf && txt(kid(sf, 'audioChannelFormatIDRef'))) || row.trackFormat.replace(/^AT_(\w{8}).*$/, 'AC_$1');
-    const cf = idx.audioChannelFormat.get(cfId);
+    const cf = look(idx.audioChannelFormat.get(cfId));
     const type = cf?.attrs.typeLabel || /^AC_(\d{4})/.exec(cfId)?.[1] || '0001';
-    const names = [objectOf.get(row.uid)?.attrs.audioObjectName, cf?.attrs.audioChannelFormatName, COMMON_NAMES[cfId]];
+    const common = Object.hasOwn(COMMON_NAMES, cfId) ? COMMON_NAMES[cfId] : undefined;
+    const names = [objectOf.get(row.uid)?.attrs.audioObjectName, cf?.attrs.audioChannelFormatName, common];
     const name = (type === '0003' ? names : [names[2], names[1], names[0]]).find(Boolean) || `Track ${row.track}`;
     const channel = row.track - 1;
     if (type === '0003' && !cf) skipped++; // an object track without its channel format has no positions
     else if (type === '0003') {
-      const blocks = kids(cf, 'audioBlockFormat').map(parseBlock).sort((p, q) => p.start - q.start);
+      const blocks = kids(cf, 'audioBlockFormat').map((b) => parseBlock(look(b))).sort((p, q) => p.start - q.start);
       tracks.push({ channel, name, kind: 'object', blocks: blocks.length ? blocks : [{ start: 0, duration: 0, x: 0, y: 1, z: 0, jump: true }] });
     } else if (type === '0001') {
-      const label = /^[A-Z]([+-]\d+)/.exec(txt(kid(kid(cf || { kids: [] }, 'audioBlockFormat') || { kids: [] }, 'speakerLabel')));
-      const pan = cfId in COMMON_NAMES ? (cfId.endsWith('1') ? -1 : cfId.endsWith('2') ? 1 : 0) : label ? Math.round(-Math.sin((Number(label[1]) * Math.PI) / 180) * 100) / 100 : 0;
+      const label = /^[A-Z]([+-]\d+)/.exec(txt(kid(look(kid(cf || { kids: [] }, 'audioBlockFormat')) || { kids: [] }, 'speakerLabel')));
+      const pan = common ? (cfId.endsWith('1') ? -1 : cfId.endsWith('2') ? 1 : 0) : label ? Math.round(-Math.sin((Number(label[1]) * Math.PI) / 180) * 100) / 100 : 0;
       tracks.push({ channel, name, kind: 'bed', pan: Math.max(-1, Math.min(1, pan)) });
     } else skipped++;
   }
