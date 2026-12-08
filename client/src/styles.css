@@ -287,6 +287,44 @@ code, kbd, pre { font-family: var(--mono); font-size: 11px; }
 .pl-marker:hover, .pl-marker:focus-visible { background: rgba(240, 170, 80, 0.32); outline: none; }
 .clip-fades { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .clip-fades polygon { fill: rgba(0, 0, 0, 0.35); }
+.clip-fades polyline { fill: none; stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.25; vector-effect: non-scaling-stroke; }
+/* fade handles (Soundtrack Pro's top corners): shown on a selected clip and under the pointer */
+.fade-handle {
+  position: absolute; top: 2px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 1px; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55); opacity: 0; transition: opacity 0.1s, transform 0.1s;
+}
+.clip.sel .fade-handle { opacity: 0.8; }
+.fade-handle.hot { opacity: 1; transform: scale(1.3); }
+.pl-grid.fade-pointer { cursor: ew-resize; }
+.pl-grid.xfade-move { cursor: move; }
+/* a crossfade: the left clip's fade-out and the right clip's fade-in over their overlap; its lower half moves it */
+.pl-xfade {
+  position: absolute; z-index: 2; pointer-events: none; border-radius: 3px; overflow: hidden;
+  background: rgba(8, 12, 16, 0.55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+}
+.pl-xfade::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: rgba(255, 255, 255, 0.07); }
+.pl-xfade svg { position: absolute; inset: 3px 0; width: 100%; height: calc(100% - 6px); }
+.pl-xfade polyline { fill: none; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.pl-fade-readout {
+  position: absolute; z-index: 3; pointer-events: none; font-size: 10px; line-height: 13px; padding: 0 4px; border-radius: 3px;
+  background: rgba(0, 0, 0, 0.78); color: #fff; white-space: nowrap;
+}
+.pl-fade-readout.out { transform: translateX(-100%); }
+.fade-shape { display: inline-flex; align-items: center; gap: 8px; }
+.fade-shape svg { width: 24px; height: 12px; flex: none; }
+.fade-shape polyline { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.pl-env { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 2; --env: #f5c542; }
+.pl-env .pan { --env: #6ec6ff; }
+.pl-env polyline { fill: none; stroke: var(--env); stroke-width: 1.5; }
+.pl-env .env-over { stroke-width: 1.25; opacity: 0.55; }
+.pl-env .env-rest { stroke: var(--env); stroke-width: 1; stroke-dasharray: 3 4; opacity: 0.3; }
+.pl-env .env-rest.only { opacity: 0.6; }
+.pl-env circle { fill: var(--env); stroke: #1b1b1b; stroke-width: 1; pointer-events: auto; cursor: grab; }
+.pl-env circle.sel { fill: #fff; stroke: var(--env); stroke-width: 2; }
+.pl-env circle.with-clip { stroke: #fff; stroke-width: 2; } /* goes along when the selected clips move */
+.pl-env text { fill: #fff; font: 600 11px var(--sans, sans-serif); paint-order: stroke; stroke: #000; stroke-width: 3px; }
+.pl-row { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--pl-rowline); pointer-events: none; }
+.pl-lane { position: absolute; left: 0; right: 0; background: rgba(0, 0, 0, 0.2); border-top: 1px dashed var(--pl-rowline); pointer-events: auto; }
 .pl-start { position: absolute; top: 0; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid var(--accent-2); margin-left: -6px; pointer-events: none; }
 .pl-loop { position: absolute; top: 0; height: 6px; background: var(--accent); border-radius: 0 0 3px 3px; opacity: 0.85; pointer-events: none; }
 .pl-loop-band { position: absolute; top: 0; bottom: 0; background: rgba(245, 159, 66, 0.06); border-left: 1px solid rgba(245, 159, 66, 0.4); border-right: 1px solid rgba(245, 159, 66, 0.4); pointer-events: none; }
@@ -295,7 +333,38 @@ code, kbd, pre { font-family: var(--mono); font-size: 11px; }
 .pl-track-head { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--border); background: linear-gradient(#2c343d, #262d35); }
 .pl-track-head.muted .pl-track-name { color: var(--faint); }
 .pl-track-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.pl-env-toggle { display: flex; flex: none; padding: 1px; margin-left: -4px; border: 0; border-radius: 3px; background: none; color: var(--faint); cursor: pointer; }
+.pl-env-toggle:hover, .pl-env-toggle:focus-visible { color: var(--text, #fff); background: rgba(255, 255, 255, 0.08); outline: none; }
+.pl-env-toggle.has { color: #f5c542; }
+.pl-lane-head { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 22px; border-bottom: 1px solid var(--border); background: #20262d; font-size: 10px; color: var(--muted); }
+.pl-lane-name { flex: 1; }
+.pl-lane-clear { display: flex; padding: 2px; border: 0; border-radius: 3px; background: none; color: var(--faint); cursor: pointer; }
+.pl-lane-clear:hover, .pl-lane-clear:focus-visible { color: #fff; background: rgba(255, 255, 255, 0.1); outline: none; }
+.pl-lane-edges { display: flex; flex-direction: column; justify-content: space-between; align-self: stretch; padding: 3px 0; font-size: 9px; line-height: 1; color: var(--faint); text-align: right; }
 .pl-grid { position: relative; outline: none; touch-action: none; cursor: crosshair; }
+.pl-grid.slice-tool { cursor: text; }
+/* the master track (comping): its header and row, the stretches of takes it plays (silent on their own tracks), and
+   the Timeslice selection with the place a take's part of it is dragged to */
+.pl-track-head.comp { background: linear-gradient(#3a3424, #302b1f); box-shadow: inset 3px 0 0 #f5c542; }
+.pl-comp-tag {
+  margin-left: auto; flex: none; padding: 0 4px; border-radius: 3px; background: #f5c542; color: #1b1b1b;
+  font-size: 9px; font-weight: 700; line-height: 13px; letter-spacing: 0.04em; text-transform: uppercase;
+}
+.pl-row.comp { background: rgba(245, 197, 66, 0.05); }
+.pl-taken {
+  position: absolute; z-index: 1; pointer-events: none; border-radius: 4px; box-shadow: inset 0 2px 0 var(--clip-color);
+  background: repeating-linear-gradient(135deg, rgba(8, 12, 16, 0.6) 0 4px, rgba(8, 12, 16, 0.3) 4px 8px);
+}
+.pl-slice { position: absolute; z-index: 2; pointer-events: none; background: rgba(110, 198, 255, 0.16); box-shadow: inset 0 0 0 1px rgba(110, 198, 255, 0.8); }
+.pl-slice-drop { position: absolute; z-index: 3; pointer-events: none; border: 2px dashed; border-radius: 4px; }
+.pl-slice-drop.ok { border-color: #f5c542; background: rgba(245, 197, 66, 0.18); }
+.pl-slice-drop.no { border-color: rgba(255, 90, 90, 0.8); background: rgba(255, 90, 90, 0.08); }
+/* a transition point (two sections meeting at a hard cut): its handle drags out a crossfade centred on the cut */
+.pl-tpoint {
+  position: absolute; z-index: 3; width: 0; height: 0; margin-left: -6px; pointer-events: none; opacity: 0.85;
+  border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid #fff;
+}
+.pl-tpoint.hot { border-top-color: #f5c542; opacity: 1; }
 .pl-empty { position: absolute; color: var(--faint); pointer-events: none; font-size: 12px; }
 .clip {
   position: absolute; border-radius: 4px; overflow: hidden; display: flex; flex-direction: column; pointer-events: none;

@@ -60,7 +60,7 @@ Use the URL form `https://your-server/mcp?token=gtd_…`. Treat that URL like a 
 
 ## What Claude can do
 
-78 tools in nine groups — see the full [MCP reference](MCP.md):
+79 tools in nine groups — see the full [MCP reference](MCP.md):
 
 - **Projects**: status, list/create/open/duplicate/delete projects, get the song as a readable summary, update tempo,
   key, scale, swing, time signature, versions (save/list/restore), undo.
@@ -72,7 +72,8 @@ Use the URL form `https://your-server/mcp?token=gtd_…`. Treat that URL like a 
   register), basslines from a rhythm or a **degree line with slides**, rolls, copy/transform (transpose, shift, quantize,
   humanize, legato, velocity, double, reverse, stretch, strum).
 - **Arrangement**: place patterns, arrange whole songs from sections (with **markers**), move/resize/remove clips, copy
-  bar ranges, tracks, automation clips, play/stop, MIDI export.
+  bar ranges, tracks, automation clips, **comp_takes** (the best parts of several takes on a master track, crossfaded),
+  play/stop, MIDI export.
 - **Production**: **apply_groove** (genre feel presets), **add_fill** (snare rolls, tom runs, hat rolls, stutters,
   drop-outs, kick builds), **add_transition** (risers, downlifters, swells, snare builds, crashes, sub drops, impacts).
 - **Mix**: mixer inserts (volume in dB, pan, routing, sends), effects (add/update/move/remove; kick-triggered sidechain

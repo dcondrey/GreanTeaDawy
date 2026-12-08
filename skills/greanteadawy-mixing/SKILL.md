@@ -50,6 +50,22 @@ on the insert or `update_channel volume`):
 - **Kick vs 808**: `analyze_sound` both; fundamentals ≥ 2 semitones apart (kick `tune`), short kick (decay ≤ 0.3 s),
   then **sidechain**: `add_effect type=pump params={"source":"Kick","depth":0.4,"shape":0.25}` on the 808/bass insert
   (pads: depth 0.6–0.8, shape 0.4–0.5 for an audible pump).
+- **Recorded audio fighting a vocal** (audio clips: a music bed, a loop, a second voice): ride it with a track
+  envelope instead of the fader. `update_track track=<n> volumeEnvelope=[{"seconds":14.5,"db":0},{"seconds":15,"db":-9},
+  {"seconds":17,"db":-9},{"seconds":17.5,"db":0}]` ducks it 9 dB for that phrase with 0.5 s ramps; `panEnvelope`
+  (-1 left … 1 right) moves it out of the vocal's way. Envelopes only shape audio clips: patterns need
+  `add_automation` on their channel or insert.
+- **Joining two recordings** (two takes, a loop into its variation): crossfade them on one track. Overlap the clips by
+  4–8 steps (`update_clips startBar` on the later one takes fractions: 4.75 starts 4 steps before bar 5 in 4/4), then
+  give the earlier clip `fadeOutSteps` and the later clip `fadeInSteps` equal to the overlap, both
+  `fadeInShape`/`fadeOutShape` `log` (equal power, no dip) for different recordings, `linear` for two parts of one take
+  (equal gain, no bump). On its own, a fade-in usually sounds most natural as `exp` (slow start).
+- **Comping takes** (several takes of one part, each on its own track, lined up in time): `comp_takes
+  regions=[{"track":3,"bar":1},{"track":5,"bar":9},{"track":3,"bar":13}] untilBar=17` plays bars 1–8 from track 3, 9–12
+  from track 5 and 13–16 from track 3 again on a master track, with 20 ms crossfades (`crossfadeMs`). Put each
+  boundary in a gap between words or notes (`seconds` gives a precise cut), then mute the take tracks, which still
+  play outside the comped span. Ride the comp with the master track's envelopes (the takes' envelopes don't reach
+  it) and even out a section with `update_clips gainDb`.
 
 ## 4. Space and glue
 

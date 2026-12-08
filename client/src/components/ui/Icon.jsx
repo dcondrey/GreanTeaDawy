@@ -28,6 +28,7 @@ const P = {
   stamp: 'M9 3h6v6l3 4H6l3-4zM5 15h14v3H5zM5 20h14',
   magnet: 'M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z',
   slice: 'M12 3v18M7 8l5-5 5 5',
+  timeslice: 'M5 3v18M19 3v18M8 7h8M8 12h8M8 17h8',
   zoomIn: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5 20 20M7 10h6M10 7v6',
   zoomOut: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5 20 20M7 10h6',
   claude: 'M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z',

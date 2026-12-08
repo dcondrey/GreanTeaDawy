@@ -68,6 +68,14 @@ test('Claude (MCP, no token on loopback) edits the open project live', async ({ 
     const pat = await claude.call('get_pattern', { pattern: 'E2E Hook' });
     expect(pat).toMatch(/E2E Lead/);
     await expect(page.locator('.claude-indicator')).toBeVisible();
+    // the indicator lighting up must not change the toolbar's height: the workspace would jump under the pointer.
+    // 100 outlasts the 1.5 s timers of the edits above, so neither state can flip during a measurement.
+    const toolbarHeight = async (active) => {
+      await page.evaluate((n) => window.greanteadawy.store.setState({ claudeActive: n }), active ? 100 : 0);
+      await expect(page.locator('.claude-indicator.active')).toHaveCount(active ? 1 : 0);
+      return (await page.locator('.toolbar').boundingBox()).height;
+    };
+    expect(await toolbarHeight(true)).toBe(await toolbarHeight(false));
   } finally {
     await claude.close();
   }

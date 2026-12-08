@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { applyOps, prepareOps, uid, STEP, patternLength } from '@greanteadawy/core';
+import { applyOps, prepareOps, uid, STEP, patternLength, OVERLAP_MODES } from '@greanteadawy/core';
 import { api, setUnauthorizedHandler } from './api.js';
 import { sync } from './sync.js';
 import { ensureEngine, getEngine, onEngineReady } from '../audio/index.js';
@@ -27,7 +27,8 @@ function saveUiPrefs(state) {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
       windows: state.windows, snap: state.snap, followClaude: state.followClaude, metronome: state.metronome,
-      browserOpen: state.browserOpen, kbOctave: state.kbOctave, recordQuantize: state.recordQuantize
+      browserOpen: state.browserOpen, kbOctave: state.kbOctave, recordQuantize: state.recordQuantize,
+      overlapMode: state.overlapMode, envWithClips: state.envWithClips
     }));
   } catch { /* storage unavailable */ }
 }
@@ -118,6 +119,8 @@ export const useStore = create((set, get) => ({
   zTop: Math.max(10, ...Object.values(initialWindows).map((w) => w.z || 0)),
   browserOpen: prefs.browserOpen ?? true,
   snap: prefs.snap || 'step',
+  overlapMode: OVERLAP_MODES.includes(prefs.overlapMode) ? prefs.overlapMode : 'crossfade', // audio clips dropped on audio clips
+  envWithClips: prefs.envWithClips === true, // envelope points move with clips (Soundtrack Pro's Option-E mode; off by default)
   followClaude: prefs.followClaude ?? true,
   kbOctave: prefs.kbOctave ?? 4,
   recordQuantize: prefs.recordQuantize ?? true,

@@ -213,25 +213,29 @@ test('add_fill: styles, copies by default, in place on request', async () => {
   await fails(call('add_fill', { pattern: 'Drums', style: 'snare_roll', name: 'Gap' }), /already exists/);
 });
 
-test('audio clips: gain, fades, repitch to the project tempo; audio-only fields', async () => {
+test('audio clips: gain, fades and their shapes, repitch to the project tempo; audio-only fields', async () => {
   const fd = new FormData();
   fd.append('file', new Blob([makeWav(2, { freq: 220 })], { type: 'audio/wav' }), 'loop.wav');
   const up = await user.post('/api/samples', fd);
   assert.equal(up.status, 201);
-  const r = await call('add_audio_clip', { sampleId: up.body.id, startBar: 1, fit: 'repitch', sampleBpm: 100, gainDb: -6, fadeInSteps: 2, fadeOutSteps: 4 });
+  const r = await call('add_audio_clip', { sampleId: up.body.id, startBar: 1, fit: 'repitch', sampleBpm: 100, gainDb: -6, fadeInSteps: 2, fadeOutSteps: 4, fadeInShape: 'log' });
   assert.match(r, /Repitched 100 → 120 BPM \(speed ×1.2, \+3.2 semitones\)/);
   let p = await project();
   const c = p.playlist.clips.find((x) => x.kind === 'audio');
   assert.equal(c.rate, 1.2);
   assert.ok(Math.abs(c.gain - 0.501) < 0.01);
-  assert.deepEqual([c.fadeIn, c.fadeOut], [2 * STEP, 4 * STEP]);
+  assert.deepEqual([c.fadeIn, c.fadeOut, c.fadeInShape, c.fadeOutShape], [2 * STEP, 4 * STEP, 'log', 'linear']);
   // 2 s of audio at 1.2× speed lasts 1.667 s = 3.33 beats at 120 BPM
   assert.equal(c.length, Math.round((2 / 1.2) * 2 * PPQ));
-  await call('update_clips', { clips: [{ clipId: c.id, gainDb: 0, rate: 1 }] });
+  assert.match(await call('get_project', {}), /log fade in 2 steps, fade out 4 steps/);
+  await call('update_clips', { clips: [{ clipId: c.id, gainDb: 0, rate: 1, fadeOutShape: 'scurve' }] });
   p = await project();
-  assert.deepEqual([p.playlist.clips.find((x) => x.id === c.id).gain, p.playlist.clips.find((x) => x.id === c.id).rate], [1, 1]);
+  const u = p.playlist.clips.find((x) => x.id === c.id);
+  assert.deepEqual([u.gain, u.rate, u.fadeInShape, u.fadeOutShape, u.fadeOut], [1, 1, 'log', 'scurve', 4 * STEP]);
+  await fails(call('update_clips', { clips: [{ clipId: c.id, fadeInShape: 'cosine' }] }), /fadeInShape/);
   const patternClip = p.playlist.clips.find((x) => x.kind === 'pattern');
-  await fails(call('update_clips', { clips: [{ clipId: patternClip.id, gainDb: -3 }] }), /only apply to audio clips/);
+  await fails(call('update_clips', { clips: [{ clipId: patternClip.id, gainDb: -3 }] }), /apply to audio clips and master track sections/);
+  await fails(call('update_clips', { clips: [{ clipId: patternClip.id, fadeInShape: 'log' }] }), /apply to audio clips and master track sections/);
   await fails(call('add_audio_clip', { sampleId: up.body.id, startBar: 1, fit: 'repitch' }), /pass sampleBpm/);
   assert.match(await call('get_project', {}), /audio:smp_\w+ \(-6 dB|audio:smp_\w+ \(/);
 });

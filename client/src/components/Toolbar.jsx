@@ -225,8 +225,10 @@ export function Toolbar() {
 
       <div className="tb-group status">
         <button className={`tbtn small ${midiStatus ? 'active' : ''}`} title={midiStatus || 'Connect MIDI keyboard'} onClick={connectMidi}><Icon name="midi" /></button>
-        <span className={`claude-indicator ${claudeActive ? 'active' : ''}`} title={claudeActive ? 'Claude is editing…' : 'Claude (MCP) edits show up here live'}>
-          <Icon name="claude" size={14} />{claudeActive ? 'Claude is editing…' : ''}
+        {/* no text beside the icon: it would re-wrap the toolbar and shift the whole workspace under the pointer */}
+        <span className={`claude-indicator ${claudeActive ? 'active' : ''}`} role="img"
+          aria-label={claudeActive ? 'Claude is editing…' : 'Claude (MCP)'} title={claudeActive ? 'Claude is editing…' : 'Claude (MCP) edits show up here live'}>
+          <Icon name="claude" size={14} />
         </span>
         <span className={`conn ${connected ? 'ok' : 'down'}`} title={connected ? 'Connected to server (live sync)' : 'Disconnected — reconnecting…'} />
         <button className="tbtn small about-btn" title={`About ${APP_NAME} (version ${APP_VERSION})`} aria-label={`About ${APP_NAME}`} data-testid="about-button" onClick={() => st.showAbout()}>

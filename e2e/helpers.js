@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -17,8 +18,11 @@ export async function connectMcp(baseURL, token) {
   return { client, call, close: () => client.close() };
 }
 
-/** A small 16-bit PCM WAV (decaying sine) for upload tests. */
-export function makeWav({ seconds = 0.6, sampleRate = 44100, freq = 220, channels = 2 } = {}) {
+/**
+ * A small 16-bit PCM WAV (decaying sine) for upload tests. decay 0 = a steady tone; gains = per-channel level
+ * (e.g. [1, 0] = left only).
+ */
+export function makeWav({ seconds = 0.6, sampleRate = 44100, freq = 220, channels = 2, amp = 0.8, decay = 4, gains = [] } = {}) {
   const n = Math.round(seconds * sampleRate);
   const dataBytes = n * channels * 2;
   const buf = Buffer.alloc(44 + dataBytes);
@@ -36,8 +40,8 @@ export function makeWav({ seconds = 0.6, sampleRate = 44100, freq = 220, channel
   buf.write('data', 36);
   buf.writeUInt32LE(dataBytes, 40);
   for (let i = 0; i < n; i++) {
-    const v = Math.sin((2 * Math.PI * freq * i) / sampleRate) * Math.exp(-4 * i / n) * 0.8;
-    for (let c = 0; c < channels; c++) buf.writeInt16LE(Math.round(v * 32767), 44 + (i * channels + c) * 2);
+    const v = Math.sin((2 * Math.PI * freq * i) / sampleRate) * Math.exp(-decay * i / n) * amp;
+    for (let c = 0; c < channels; c++) buf.writeInt16LE(Math.round(v * (gains[c] ?? 1) * 32767), 44 + (i * channels + c) * 2);
   }
   return buf;
 }
@@ -65,6 +69,39 @@ export function voiceWav(notes, sr = 44100) {
     }
   }
   return buf;
+}
+
+/** Run `fn(state, arg)` on the studio's store state in the page and return what it returns. */
+export function storeState(page, fn, arg) {
+  return page.evaluate(([f, a]) => new Function('s', 'a', `return (${f})(s, a)`)(window.greanteadawy.store.getState(), a), [fn.toString(), arg]);
+}
+
+/** Upload a WAV to the sample library and wait until the studio lists it. */
+export async function uploadSample(page, name, buffer) {
+  const r = await page.request.post('/api/samples', { multipart: { file: { name: `${name}.wav`, mimeType: 'audio/wav', buffer } } });
+  expect(r.status()).toBe(201);
+  const item = await r.json();
+  await expect.poll(() => storeState(page, (s, n) => s.samples.some((x) => x.name === n), name)).toBe(true);
+  return item;
+}
+
+export const RENDER_START = 0.02; // the offline transport starts the song 20 ms into the render
+
+/** Render a copy of the open project, changed by `edit(p)`, and measure each channel in song-time windows (s). */
+export function renderLevels(page, edit, windows) {
+  return page.evaluate(async ([fn, w, start]) => {
+    const p = structuredClone(window.greanteadawy.store.getState().project);
+    new Function('p', `(${fn})(p)`)(p);
+    const { buffer } = await window.greanteadawy.render(p, { mode: 'song', encode: false, tail: 0.5 });
+    const sr = buffer.sampleRate;
+    return w.map(([a, b]) => [0, 1].map((c) => {
+      const d = buffer.getChannelData(c).subarray(Math.round((a + start) * sr), Math.round((b + start) * sr));
+      let sum = 0;
+      let peak = 0;
+      for (const x of d) { sum += x * x; peak = Math.max(peak, Math.abs(x)); }
+      return { peak, rms: Math.sqrt(sum / d.length) };
+    }));
+  }, [edit.toString(), windows, RENDER_START]);
 }
 
 /** Click an item in the open context menu by its label. */

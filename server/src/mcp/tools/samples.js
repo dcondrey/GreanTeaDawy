@@ -1,5 +1,5 @@
 // The user's sample library: metadata (bitrate, sample rate...), analysis and placement.
-import { PPQ, STEP, ticksPerBar, uid, MAX_TRACKS, EDIT_OPS, SCALES, parsePitchClass } from '@greanteadawy/core';
+import { PPQ, STEP, ticksPerBar, uid, MAX_TRACKS, EDIT_OPS, SCALES, parsePitchClass, FADE_SHAPES, FADE_SHAPE_HINT } from '@greanteadawy/core';
 import { z, ok, projectIdArg, annotations as A, pickTrack } from '../util.js';
 import { describeUsage, cleanName, nameKey } from '../../samples.js';
 
@@ -257,11 +257,13 @@ export function registerSampleTools({ tool, backend, load }) {
       gainDb: z.number().min(-60).max(12).optional().describe('Clip gain in dB (default 0)'),
       fadeInSteps: z.number().min(0).optional().describe('Fade-in length in steps (16ths)'),
       fadeOutSteps: z.number().min(0).optional().describe('Fade-out length in steps'),
+      fadeInShape: z.enum(FADE_SHAPES).optional().describe(`Default linear: ${FADE_SHAPE_HINT}`),
+      fadeOutShape: z.enum(FADE_SHAPES).optional().describe('Shape of the fade-out (see fadeInShape)'),
       fit: z.enum(['none', 'repitch']).optional().describe('repitch = speed the loop to the project tempo (needs a detected or given sampleBpm)'),
       sampleBpm: z.number().min(40).max(300).optional().describe('Tempo of the loop when fit=repitch (default: detected)')
     },
     annotations: A.edit
-  }, async ({ projectId, sampleId, startBar, track, bars, repeat = 1, gainDb, fadeInSteps, fadeOutSteps, fit = 'none', sampleBpm }) => {
+  }, async ({ projectId, sampleId, startBar, track, bars, repeat = 1, gainDb, fadeInSteps, fadeOutSteps, fadeInShape, fadeOutShape, fit = 'none', sampleBpm }) => {
     const p = await load(projectId);
     const sample = await backend.getSample(sampleId);
     const bar = ticksPerBar(p);
@@ -284,6 +286,8 @@ export function registerSampleTools({ tool, backend, load }) {
       ...(gainDb !== undefined && { gain: Math.pow(10, gainDb / 20) }),
       ...(fadeInSteps !== undefined && { fadeIn: Math.round(fadeInSteps * STEP) }),
       ...(fadeOutSteps !== undefined && { fadeOut: Math.round(fadeOutSteps * STEP) }),
+      ...(fadeInShape && { fadeInShape }),
+      ...(fadeOutShape && { fadeOutShape }),
       ...(rate !== 1 && { rate })
     };
     const t = track ? track - 1 : pickTrack(p, sampleId);

@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased — track envelopes, fade shapes, crossfades and comping
+
+- **Volume and pan envelopes on playlist tracks**, edited the Soundtrack Pro way: a triangle in each track header opens
+  envelope rows under the track (or **Envelopes** for all). Click the line or double-click to add points, drag them
+  with a live dB / L-R readout, select several (Shift/Ctrl+click or drag across the row), nudge with the arrows,
+  Delete, or right-click → *Set value / Set position*. The volume curve is drawn over the clips too.
+- **Move envelope points with clips** (Soundtrack Pro's Option-E mode: the link button or **Alt+E**, off by default):
+  moved or duplicated audio clips take the points under them along, their curve exactly as it was, and the rest of
+  each envelope stays as it was.
+- Claude draws them with `update_track` (`volumeEnvelope` in dB, `panEnvelope` -1..1, points at a bar or a time in
+  seconds), and `get_project` lists them under TRACK ENVELOPES.
+- Routing: each playlist track's audio clips now pass through a track strip (a plain gain at 0 dB) before the clip bus;
+  a constant-power pan stage (centre = unchanged) is added only while the track has a pan envelope. Songs without
+  envelopes render sample-identical to before, and a centred pan envelope changes nothing (both checked by e2e render
+  comparisons with the master limiter engaged).
+- **Fade shapes** on audio clip fades, Soundtrack Pro's four: Linear, Logarithmic (the equal-power "+3 dB" fade),
+  Exponential and S-curve; a fade-out mirrors its fade-in. Claude sets them with `fadeInShape` / `fadeOutShape` on
+  `add_audio_clip` and `update_clips`. Existing fades stay linear and sound as before; the wave editor's fade edits use
+  the same curves.
+- **Fade handles and the Fade Selector** in the playlist: drag an audio clip's top corner to fade it (new fades are
+  Logarithmic, Soundtrack Pro's default), double-click a fade to pick its shape or type its length, and **Alt+D** /
+  **Alt+G** fade in to / out from the playhead. The clip menu's *Fades…* prompt is replaced by *Fade in* / *Fade out*
+  submenus.
+- **Crossfades and overlap modes**: the playlist toolbar's **Overlap** setting (Crossfade, Truncate or Mix,
+  remembered per browser) decides what an audio clip dragged, resized or dropped onto another on the same track does.
+  Crossfade, the default, crossfades the overlap; drag the crossfade's edges or its lower half, double-click it to
+  shape both fades. Truncate cuts the clip underneath. In both, a clip dropped inside another splits it and one dropped
+  over all of another replaces it. Before this, overlapping audio clips always played together, which is still what
+  *Mix* does and what Claude's edits do.
+- **Master track for comping**: the playlist's **Timeslice** tool (**W**) selects a stretch of time across tracks;
+  click a take inside it, or drag it onto the master track, and the master track plays that stretch of the take
+  while the take goes silent there (hatched). Sections are labelled, coloured and drawn with their take's waveform,
+  take a gain and fades, and stay in time when dragged. Where a comped stretch meets another take it crossfades
+  (20 ms Logarithmic); a take meeting itself continues as one section. Claude does the same with `comp_takes` (a
+  track and a bar or time per region), `update_clips` sets a section's gain and fades, and `get_project` lists them.
+  A section plays through the master track's strip and envelopes; the rest of each take keeps playing until muted.
+  A transition point (two sections meeting at a cut) drags out a crossfade centred on the cut; with a Timeslice
+  selection, **F** crossfades across exactly it and **Alt+Z** trims the audio clips and sections to it.
+- Fixed: the studio no longer jumps 30 px down and back up while Claude edits. The toolbar's "Claude is editing…" text
+  wrapped it onto a second row on screens around 1440 px wide; the indicator now only pulses (the text is its tooltip).
+
 ## 0.7.1 — ten new genre templates
 
 - Ten new genre templates, each pre-mixed with shared reverb/delay buses and (where there is a kick) kick-keyed

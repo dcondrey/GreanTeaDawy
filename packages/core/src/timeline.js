@@ -71,18 +71,6 @@ export function songNotesInRange(project, from, to) {
   return out;
 }
 
-/** Audio clips that start in [from, to). */
-export function songAudioInRange(project, from, to) {
-  const tracks = project.playlist.tracks;
-  return project.playlist.clips.filter((c) => c.kind === 'audio' && !c.mute && !tracks[c.track]?.mute && c.start >= from && c.start < to);
-}
-
-/** Audio clips that are sounding at tick t (started earlier). Used when playback starts mid-clip. */
-export function songAudioCovering(project, t) {
-  const tracks = project.playlist.tracks;
-  return project.playlist.clips.filter((c) => c.kind === 'audio' && !c.mute && !tracks[c.track]?.mute && c.start < t && c.start + c.length > t);
-}
-
 /** Automation clips overlapping [from, to). */
 export function songAutomationInRange(project, from, to) {
   const tracks = project.playlist.tracks;

@@ -7,6 +7,8 @@ import { uid } from './ids.js';
 import { INSTRUMENTS, makeInstrument } from './instruments.js';
 import { createEffect, EFFECTS } from './effects.js';
 import { normalizeInsertSpatial, normalizeProjectSpatial, SPATIAL_PARAMS } from './spatial.js';
+import { normalizeEnvelopes } from './envelopes.js';
+import { fadeShape } from './fades.js';
 
 export const PROJECT_FORMAT = 'greanteadawy-project';
 export const PROJECT_VERSION = 1;
@@ -55,7 +57,12 @@ export function createPattern(opts = {}) {
 }
 
 export function createTrack(i, opts = {}) {
-  return { id: opts.id || uid('trk'), name: opts.name || `Track ${i + 1}`, color: opts.color || null, mute: !!opts.mute };
+  const track = { id: opts.id || uid('trk'), name: opts.name || `Track ${i + 1}`, color: opts.color || null, mute: !!opts.mute };
+  if (opts.comp) track.comp = true; // the master (comp) track: holds only sections of other tracks (comp.js)
+  // only tracks that have an envelope carry the key, so projects without envelopes keep their exact shape
+  const envelopes = normalizeEnvelopes(opts.envelopes);
+  if (envelopes) track.envelopes = envelopes;
+  return track;
 }
 
 export function createMixerInsert(i, opts = {}) {
@@ -77,7 +84,7 @@ export function createMixerInsert(i, opts = {}) {
 }
 
 export function createClip(opts) {
-  if (!['pattern', 'audio', 'automation'].includes(opts.kind)) throw new Error(`Invalid clip kind "${opts.kind}"`);
+  if (!CLIP_KINDS.includes(opts.kind)) throw new Error(`Invalid clip kind "${opts.kind}"`);
   const clip = {
     id: opts.id || uid('clip'),
     kind: opts.kind,
@@ -89,22 +96,38 @@ export function createClip(opts) {
     mute: !!opts.mute
   };
   if (clip.kind === 'audio') Object.assign(clip, audioClipFields(opts));
+  if (clip.kind === 'section') Object.assign(clip, sectionClipFields(opts));
   return clip;
 }
 
+/** Clip kinds: a section plays part of another track's audio on the master (comp) track (comp.js). */
+export const CLIP_KINDS = ['pattern', 'audio', 'automation', 'section'];
+
 export const AUDIO_CLIP_LIMITS = { gain: [0, 4], rate: [0.25, 4] };
+/** The audio-only clip fields (audioClipFields). */
+export const AUDIO_CLIP_KEYS = ['gain', 'fadeIn', 'fadeOut', 'fadeInShape', 'fadeOutShape', 'rate'];
+/** A section's own fields: an audio clip's, without the rate (it plays its source at the source's speed). */
+export const SECTION_CLIP_KEYS = AUDIO_CLIP_KEYS.filter((k) => k !== 'rate');
 
 /**
- * Audio clip settings: gain (linear, 1 = as recorded), fadeIn/fadeOut (ticks), rate (playback speed: 1 = original,
+ * Audio clip settings: gain (linear, 1 = as recorded), fadeIn/fadeOut (ticks) and their fadeInShape/fadeOutShape
+ * (FADE_SHAPES; linear is how fades played before shapes), rate (playback speed: 1 = original,
  * project bpm / loop bpm "repitches" a loop to the project tempo, like turntable speed).
  */
-export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, rate: 1 }) {
+export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, fadeInShape: 'linear', fadeOutShape: 'linear', rate: 1 }) {
   return {
     gain: num(o.gain, base.gain, ...AUDIO_CLIP_LIMITS.gain),
     fadeIn: Math.max(0, Math.round(num(o.fadeIn, base.fadeIn))),
     fadeOut: Math.max(0, Math.round(num(o.fadeOut, base.fadeOut))),
+    fadeInShape: fadeShape(o.fadeInShape ?? base.fadeInShape),
+    fadeOutShape: fadeShape(o.fadeOutShape ?? base.fadeOutShape),
     rate: Math.round(num(o.rate, base.rate, ...AUDIO_CLIP_LIMITS.rate) * 10000) / 10000
   };
+}
+
+export function sectionClipFields(o = {}, base) {
+  const { rate: _rate, ...fields } = audioClipFields(o, base && { ...base, rate: 1 });
+  return fields;
 }
 
 export const MAX_MARKERS = 256;
@@ -259,7 +282,7 @@ export function normalizeProject(raw) {
   p.playlist = {
     tracks: tracks.length
       ? tracks.map((t, i) => {
-        const tr = createTrack(i, { id: typeof t.id === 'string' ? t.id : undefined, name: typeof t.name === 'string' ? t.name.slice(0, 64) : undefined, color: typeof t.color === 'string' ? t.color.slice(0, 16) : null, mute: t.mute });
+        const tr = createTrack(i, { id: typeof t.id === 'string' ? t.id : undefined, name: typeof t.name === 'string' ? t.name.slice(0, 64) : undefined, color: typeof t.color === 'string' ? t.color.slice(0, 16) : null, mute: t.mute, envelopes: t.envelopes, comp: t.comp === true });
         return tr;
       })
       : Array.from({ length: DEFAULT_TRACK_COUNT }, (_, i) => createTrack(i)),
@@ -284,6 +307,14 @@ export function normalizeProject(raw) {
   const autoIds = new Set(p.automations.map((x) => x.id));
   p.playlist.clips = p.playlist.clips.filter((c) => (c.kind === 'pattern' ? patternIds.has(c.refId) : c.kind === 'automation' ? autoIds.has(c.refId) : true)
     && c.track < p.playlist.tracks.length);
+  // one master (comp) track, holding only sections that take audio from another track; a flagged track with other
+  // clips on it keeps them and stops being the master track (its sections go: they're derived from other tracks)
+  p.playlist.tracks.forEach((t, i) => {
+    if (t.comp && (p.playlist.tracks.findIndex((x) => x.comp) < i || p.playlist.clips.some((c) => c.track === i && c.kind !== 'section'))) delete t.comp;
+  });
+  const comp = p.playlist.tracks.findIndex((t) => t.comp);
+  const sourceIds = new Set(p.playlist.tracks.filter((t, i) => i !== comp).map((t) => t.id));
+  p.playlist.clips = p.playlist.clips.filter((c) => c.kind !== 'section' || (c.track === comp && sourceIds.has(c.refId)));
   p.spatial = normalizeProjectSpatial(raw.spatial);
   p.rev = Math.max(0, Math.round(num(raw.rev, 0)));
   return p;

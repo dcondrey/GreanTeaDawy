@@ -1,7 +1,7 @@
 // Higher-level editing actions shared by menus, toolbars and keyboard shortcuts.
 import {
   uid, INSTRUMENTS, patternLength, STEP, PPQ, projectToMidi, parseMidi,
-  ticksPerBar, COLORS, pluginParamValues, scaleNotes, cleanGeneratedNotes
+  ticksPerBar, COLORS, pluginParamValues, scaleNotes, cleanGeneratedNotes, createClip
 } from '@greanteadawy/core';
 import { runInSandbox } from './sandbox.js';
 import { useStore } from '../state/store.js';
@@ -418,11 +418,11 @@ let gestureSeq = 0;
 /** A coalesce key for one pointer gesture: edits within it are one undo step, separate clicks are separate steps. */
 export const gesture = (prefix) => `${prefix}:${++gestureSeq}`;
 
-export function placeAudioClip(sample, track, startTick) {
-  const s = S();
-  const p = s.project;
+/** A new audio clip playing a sample from `startTick` on a track (the sample's length, or a bar when unknown). */
+export function audioClipFor(sample, track, startTick) {
+  const p = S().project;
   const length = sample.duration ? Math.max(STEP, Math.round(sample.duration * (p.bpm / 60) * PPQ)) : ticksPerBar(p);
-  s.dispatch([{ type: 'clip/add', clips: [{ kind: 'audio', refId: sample.id, track, start: startTick, length }] }]);
+  return createClip({ id: uid('clip'), kind: 'audio', refId: sample.id, track, start: startTick, length });
 }
 
 export const SNAP_OPTIONS = [

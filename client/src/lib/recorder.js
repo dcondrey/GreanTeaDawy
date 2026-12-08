@@ -171,7 +171,7 @@ export async function recordingsFolder() {
 /** A playlist track for an audio clip over [start, end): an empty or audio-only track that is free there, else any free track, else a new one. */
 export function freeTrackFor(project, start, end) {
   const { tracks, clips } = project.playlist;
-  const busy = (t) => clips.some((c) => c.track === t && c.start < end && c.start + c.length > start);
+  const busy = (t) => tracks[t].comp || clips.some((c) => c.track === t && c.start < end && c.start + c.length > start);
   const audioOnly = (t) => clips.every((c) => c.track !== t || c.kind === 'audio');
   for (let t = 0; t < tracks.length; t++) if (audioOnly(t) && !busy(t)) return t;
   for (let t = 0; t < tracks.length; t++) if (!busy(t)) return t;

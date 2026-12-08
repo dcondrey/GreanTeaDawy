@@ -2,7 +2,7 @@
 // snare builds), drum fills and groove/feel presets. They only build ordinary channels, patterns, clips and
 // automation, so everything they make can be edited afterwards like anything else.
 import {
-  STEP, PPQ, ticksPerBar, uid, findPattern, patternLength, parsePitchClass, MAX_TRACKS, maxPatternLength, SCALES
+  STEP, PPQ, ticksPerBar, uid, compTrackIndex, findPattern, patternLength, parsePitchClass, MAX_TRACKS, maxPatternLength, SCALES
 } from '@greanteadawy/core';
 import { z, ok, projectIdArg, annotations as A, uniqueName } from '../util.js';
 
@@ -50,6 +50,8 @@ function namedTrack(p, name, claimed = new Set(), trackCount = p.playlist.tracks
   const existing = p.playlist.tracks.findIndex((t) => t.name === name);
   if (existing >= 0 && !claimed.has(existing)) return { index: existing, ops: [] };
   const used = new Set([...p.playlist.clips.map((c) => c.track), ...claimed]);
+  const comp = compTrackIndex(p);
+  if (comp >= 0) used.add(comp); // the master track holds only sections
   let i = 0;
   while (used.has(i) && i < MAX_TRACKS - 1) i++;
   const ops = [];

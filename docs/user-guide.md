@@ -108,8 +108,53 @@ cut each other off), step note (root key) and mixer routing. Drop a sample on th
   Drag to move, right edge to resize, left edge to trim (the clip starts later in its pattern/audio).
   Shift+drag duplicates; right-click for mute/duplicate/delete.
 - Drag a sample from the browser onto a track to create an **audio clip**. Right-click it for **clip gain**, **fades**
-  (drawn on the clip) and **Fit to project tempo** — it changes the playback speed (and pitch, like a turntable) so a
-  loop of another tempo locks to the grid; *Original speed* undoes it.
+  and **Fit to project tempo** — it changes the playback speed (and pitch, like a turntable) so a loop of another
+  tempo locks to the grid; *Original speed* undoes it.
+- **Fades** (as in Soundtrack Pro): point at an audio clip's top-left or top-right corner (the pointer changes) and drag
+  inward; the length shows while you drag (it snaps to the grid, Alt drags freely). A new fade is **Logarithmic**, the
+  equal-power "+3 dB" fade. Double-click a fade for the **Fade Selector**: Linear, Logarithmic, Exponential or S-curve
+  (a fade-out mirrors its fade-in), *Length…* in seconds, or remove it; right-click → *Fade in* / *Fade out* has the
+  same. **Alt+D** fades the selected clips in up to the playhead, **Alt+G** fades them out from it (the start marker
+  while stopped; with nothing selected, every audio clip under the playhead).
+- **Crossfades**: the playlist toolbar's **Overlap** setting says what an audio clip you drag, resize or drop does to
+  the audio clips it lands on, on the same track. *Crossfade* (the default): the two crossfade over the overlap, drawn
+  as an X; drag its left or right edge to move one clip's boundary, drag its lower half to slide the crossfade, and
+  double-click it (or right-click) to shape both fades, with *Both Logarithmic* (different recordings) and *Both
+  Linear* (parts of one recording) presets. *Truncate*: the overlapped part of the clip underneath is cut. *Mix*: both
+  play. In Crossfade and Truncate a clip dropped inside another splits it, and one dropped over all of another
+  replaces it. Pulling a crossfade apart removes its fades; one undo restores everything a drag changed. Claude's
+  edits are never resolved this way: it makes a crossfade by overlapping two clips and giving them matching fades.
+- **Comping on the master track** (Soundtrack Pro's Multitake Editor, across tracks): record or drop each take on a
+  track of its own, lined up in time. Pick the **Timeslice** tool (its button, or **W** while the playlist has the
+  focus) and drag across one or more tracks to select a stretch of time. Then click a take inside the selection, or
+  drag it onto the master track: the master track plays that stretch of the take, and the take goes silent there
+  (hatched). With no master track yet, drag it onto an empty track (it becomes the master track, marked *Master*) or
+  just click; any track's header menu also offers *Make master track*. Where a comped stretch meets another take there
+  is a 20 ms Logarithmic crossfade (drag or double-click it like any crossfade); a take meeting itself just continues.
+  The sections on the master track are labelled and coloured by their take, take a gain and fades like audio clips,
+  and stay in time when you drag them. The master track's envelopes shape the comp; mute the takes to hear only it.
+  Where two sections meet at a hard cut, a handle sits at the top of the master track on the cut (a *transition
+  point*): drag it sideways to grow a crossfade centred on the cut. With a Timeslice selection, **F** crossfades the
+  two audio clips or sections that meet inside it over exactly the selection (each must reach past it on its own
+  side) and **Alt+Z** trims the audio clips and sections on the selected tracks to it (pattern and automation clips
+  stay as they are); both are also in the selection's right-click menu. **Esc** clears the selection.
+  Right-click the selection for a menu, Esc clears it; each comp is one undo step (the first one takes the new master
+  track with it). Claude comps with `comp_takes`.
+- **Envelopes** (as in Soundtrack Pro): the triangle in a track's header opens its **Volume** and **Pan** rows (the
+  **Envelopes** button opens every track's). Keyframes there shape that track's audio clips across the whole song:
+  click the line to add a point (or double-click anywhere in the row), drag points (the value shows beside the
+  pointer; 0 dB and centre catch the point, Alt drags freely), Shift/Ctrl+click or drag across the row to select
+  several, ↑↓ nudge by 1 dB / 5 % (Shift: finer), ←→ by a grid step, Delete removes, double-click a point (or
+  right-click → *Set value…*) to type a value. Pan keeps a mono recording equally loud as it moves (centre = as
+  recorded, hard left/right = all of it on that side, 3 dB up). The volume curve also shows over the clips while the
+  rows are closed.
+  **Move envelope points with clips** (the link button next to *Envelopes*, or **Alt+E** while the playlist has the
+  focus; off by default, as in Soundtrack Pro): when on, an audio clip you drag, Shift+drag, Ctrl+D or *Duplicate after*
+  takes the points under it along (a duplicate copies them), so its curve stays exactly as it was; where it lands, its
+  points replace the ones there, and the rest of each envelope stays as it was (the stretch it left is joined by a
+  straight line). The points that will go along are ringed while their clip is selected. Deleting a clip, comping and
+  the Timeslice keys (F, Alt+Z) leave envelopes alone.
+  Claude draws the same envelopes with `update_track`.
 - **Markers** name song sections above the ruler: right-click the ruler → *Add marker* (or **+ Marker** in the playlist
   toolbar, at the song start position); click a marker to move the song start there, right-click it to rename or
   delete. Claude's `arrange_song` creates them for each named section.
@@ -330,6 +375,10 @@ The same list is in the studio under ◆ → Help.
 | Piano roll: Ctrl+Q | Quantize (selection or all) |
 | Piano roll: ↑ ↓ (Shift = octave), ← → | Transpose / nudge selected notes |
 | Playlist: Shift+drag, Ctrl+A, Ctrl+D, Del | Duplicate clips, select all, duplicate selection, delete |
+| Playlist: Alt+D / Alt+G | Fade the selected audio clips in to / out from the playhead |
+| Playlist: W | Timeslice tool (comping) and back to Draw |
+| Playlist: F / Alt+Z / Esc (Timeslice selection) | Crossfade across the selection / trim clips to it / clear it |
+| Playlist: Alt+E | Envelope points move with clips, or stay put |
 | Wave editor: Space, Ctrl+Z / Ctrl+Shift+Z | Play the selection / undo, redo (the editor's own history) |
 | Wave editor: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A, Del, + / − | Cut, copy, paste, select all, delete, zoom |
 | Pitch correction: drag a note (Alt/Shift = fine), ↑ ↓, 0, B, [ ], Esc | Move it, nudge it, back to the scale, bypass, previous / next note, deselect |

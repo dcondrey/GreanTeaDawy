@@ -33,6 +33,7 @@ export function createAutomationFor(target, initial, name) {
   const id = uid('auto');
   const length = bar * 4;
   const used = new Set(p.playlist.clips.map((c) => c.track));
+  p.playlist.tracks.forEach((t, i) => { if (t.comp) used.add(i); }); // the master track holds only sections
   let track = p.playlist.tracks.length - 1;
   for (let i = p.playlist.tracks.length - 1; i >= 0; i--) if (!used.has(i)) { track = i; break; }
   for (let i = 0; i < p.playlist.tracks.length; i++) if (!used.has(i)) { track = i; break; }

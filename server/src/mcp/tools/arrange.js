@@ -1,5 +1,9 @@
 // Playlist arrangement, tracks, automation, transport and MIDI export.
-import { STEP, ticksPerBar, uid, findChannel, findPattern, findAutomation, patternLength, songLength, MAX_TRACKS } from '@greanteadawy/core';
+import {
+  STEP, PPQ, ticksPerBar, uid, findChannel, findPattern, findAutomation, patternLength, songLength, MAX_TRACKS,
+  dbToEnvelope, panToEnvelope, formatEnvelopeValue, ENVELOPE_DB_MIN, ENVELOPE_DB_MAX, MAX_ENVELOPE_POINTS,
+  FADE_SHAPES, FADE_SHAPE_HINT, compTrackIndex, compOps, newMasterTrackOps
+} from '@greanteadawy/core';
 import { z, ok, projectIdArg, annotations as A, pickTrack, findEffect, barsOf } from '../util.js';
 import { requirePlugin } from './plugins.js';
 
@@ -91,7 +95,8 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
 
   tool('update_clips', {
     title: 'Move / resize clips',
-    description: 'Edit playlist clips by id (ids are shown by get_project): move (startBar, track), resize (bars), trim the start (offsetBars), mute; audio clips also take gainDb, fadeInSteps/fadeOutSteps and rate (1 = original speed; project bpm ÷ loop bpm repitches a loop to the project tempo).',
+    description: 'Edit playlist clips by id (ids are shown by get_project): move (startBar, track), resize (bars), trim the start (offsetBars), mute; audio clips also take gainDb, fadeInSteps/fadeOutSteps with fadeInShape/fadeOutShape, and rate (1 = original speed; project bpm ÷ loop bpm repitches a loop to the project tempo). ' +
+      'Crossfade two audio clips on one track: overlap them, then give the earlier clip fadeOutSteps and the later clip fadeInSteps equal to the overlap, both shape log for different recordings (equal power) or linear between parts of one recording.',
     inputSchema: {
       projectId: projectIdArg,
       clips: z.array(z.object({
@@ -104,6 +109,8 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
         gainDb: z.number().min(-60).max(12).optional().describe('Audio clips: clip gain in dB'),
         fadeInSteps: z.number().min(0).optional().describe('Audio clips: fade-in length in steps'),
         fadeOutSteps: z.number().min(0).optional().describe('Audio clips: fade-out length in steps'),
+        fadeInShape: z.enum(FADE_SHAPES).optional().describe(`Audio clips: ${FADE_SHAPE_HINT}`),
+        fadeOutShape: z.enum(FADE_SHAPES).optional().describe('Audio clips: shape of the fade-out (see fadeInShape)'),
         rate: z.number().min(0.25).max(4).optional().describe('Audio clips: playback speed (changes pitch too, like a turntable)')
       })).min(1).max(500)
     },
@@ -114,8 +121,10 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
     const ids = new Set(p.playlist.clips.map((c) => c.id));
     const missing = clips.filter((c) => !ids.has(c.clipId)).map((c) => c.clipId);
     if (missing.length) throw new Error(`Unknown clip id(s): ${missing.slice(0, 5).join(', ')}`);
-    const audioOnly = clips.filter((c) => ['gainDb', 'fadeInSteps', 'fadeOutSteps', 'rate'].some((k) => c[k] !== undefined) && p.playlist.clips.find((x) => x.id === c.clipId)?.kind !== 'audio');
-    if (audioOnly.length) throw new Error(`gainDb, fades and rate only apply to audio clips (not ${audioOnly.map((c) => c.clipId).slice(0, 3).join(', ')})`);
+    const kindOf = (id) => p.playlist.clips.find((x) => x.id === id)?.kind;
+    const audioOnly = clips.filter((c) => (['gainDb', 'fadeInSteps', 'fadeOutSteps', 'fadeInShape', 'fadeOutShape'].some((k) => c[k] !== undefined) && !['audio', 'section'].includes(kindOf(c.clipId)))
+      || (c.rate !== undefined && kindOf(c.clipId) !== 'audio'));
+    if (audioOnly.length) throw new Error(`gainDb and fades apply to audio clips and master track sections, rate only to audio clips (not ${audioOnly.map((c) => c.clipId).slice(0, 3).join(', ')})`);
     const upd = clips.map((c) => ({
       id: c.clipId,
       ...(c.startBar !== undefined && { start: Math.round((c.startBar - 1) * bar) }),
@@ -126,6 +135,8 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
       ...(c.gainDb !== undefined && { gain: Math.pow(10, c.gainDb / 20) }),
       ...(c.fadeInSteps !== undefined && { fadeIn: Math.round(c.fadeInSteps * STEP) }),
       ...(c.fadeOutSteps !== undefined && { fadeOut: Math.round(c.fadeOutSteps * STEP) }),
+      ...(c.fadeInShape !== undefined && { fadeInShape: c.fadeInShape }),
+      ...(c.fadeOutShape !== undefined && { fadeOutShape: c.fadeOutShape }),
       ...(c.rate !== undefined && { rate: c.rate })
     }));
     const maxTrack = Math.max(...upd.map((u) => u.track ?? 0));
@@ -243,27 +254,126 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
 
   tool('update_track', {
     title: 'Update playlist track',
-    description: 'Rename, recolor or mute a playlist track (1-based).',
+    description: 'Rename, recolor or mute a playlist track (1-based), or draw its volume and/or pan envelope: keyframes across the whole song ' +
+      '(the envelope rows under the track in the Playlist). E.g. dip a music track under a vocal from 0:15 to 0:17 with volumeEnvelope ' +
+      '[{seconds:14.5,db:0},{seconds:15,db:-10},{seconds:17,db:-10},{seconds:17.5,db:0}], or sweep it left to right with panEnvelope ' +
+      '[{bar:1,pan:-1},{bar:9,pan:1}]. Values glide between points (volume in dB) and hold before the first and after the last. Envelopes shape ' +
+      'the AUDIO clips on that track only (patterns play through their channels: automate those with add_automation).',
     inputSchema: {
       projectId: projectIdArg,
       track: z.number().int().min(1).max(MAX_TRACKS),
       name: z.string().min(1).max(64).optional(),
       color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-      mute: z.boolean().optional()
+      mute: z.boolean().optional(),
+      volumeEnvelope: z.array(z.object({
+        bar: z.number().min(1).optional().describe('Position as a 1-based bar (fractions allowed, e.g. 5.5)'),
+        seconds: z.number().min(0).optional().describe('Or the position in seconds from the song start'),
+        db: z.number().max(ENVELOPE_DB_MAX).describe(`Level in dB: 0 = unchanged, ${ENVELOPE_DB_MIN} or lower = silent, at most +${ENVELOPE_DB_MAX}`)
+      })).max(MAX_ENVELOPE_POINTS).optional().describe('Volume keyframes; replaces the track\'s volume envelope ([] removes it). Give each point a bar or seconds, not both.'),
+      panEnvelope: z.array(z.object({
+        bar: z.number().min(1).optional().describe('Position as a 1-based bar (fractions allowed)'),
+        seconds: z.number().min(0).optional().describe('Or the position in seconds from the song start'),
+        pan: z.number().min(-1).max(1).describe('-1 = hard left, 0 = centre (as without a pan envelope), 1 = hard right; constant power, so a sweep keeps its loudness')
+      })).max(MAX_ENVELOPE_POINTS).optional().describe('Pan keyframes; replaces the track\'s pan envelope ([] removes it). Give each point a bar or seconds, not both.')
     },
     annotations: A.edit
-  }, async ({ projectId, track, name, color, mute }) => {
-    if (name === undefined && color === undefined && mute === undefined) throw new Error('Nothing to update: pass name, color and/or mute.');
+  }, async ({ projectId, track, name, color, mute, volumeEnvelope, panEnvelope }) => {
+    if ([name, color, mute, volumeEnvelope, panEnvelope].every((x) => x === undefined)) {
+      throw new Error('Nothing to update: pass name, color, mute, volumeEnvelope and/or panEnvelope.');
+    }
     const p = await load(projectId);
+    const bar = ticksPerBar(p);
+    const keyframes = (list, label, value) => list.map((pt, i) => {
+      if ((pt.bar === undefined) === (pt.seconds === undefined)) throw new Error(`${label} point ${i + 1}: give either bar or seconds (exactly one)`);
+      const t = pt.bar !== undefined ? (pt.bar - 1) * bar : pt.seconds * (p.bpm / 60) * PPQ;
+      return { t: Math.round(t), v: value(pt) };
+    });
+    const envelopes = {};
+    if (volumeEnvelope) envelopes.volume = keyframes(volumeEnvelope, 'volumeEnvelope', (pt) => dbToEnvelope(pt.db));
+    if (panEnvelope) envelopes.pan = keyframes(panEnvelope, 'panEnvelope', (pt) => panToEnvelope(pt.pan));
     const ops = [];
     if (track > p.playlist.tracks.length) ops.push({ type: 'track/add', count: track - p.playlist.tracks.length });
     const patch = {};
     if (name) patch.name = name;
     if (color) patch.color = color;
     if (mute !== undefined) patch.mute = mute;
+    const changed = Object.keys(envelopes);
+    if (changed.length) patch.envelopes = envelopes;
     ops.push({ type: 'track/update', index: track - 1, patch });
+    const after = await backend.applyOps(p.id, ops);
+    if (!changed.length) return ok(`Track ${track} updated.`);
+    const now = after.playlist.tracks[track - 1].envelopes || {};
+    const parts = changed.map((param) => {
+      const env = now[param] || [];
+      if (!env.length) return `${param} envelope removed`;
+      const fmt = (q) => `${formatEnvelopeValue(param, q.v)} @ bar ${barsOf(after, q.t) + 1}`;
+      const shown = env.length > 12 ? [...env.slice(0, 6).map(fmt), '…', ...env.slice(-3).map(fmt)] : env.map(fmt);
+      return `${param} envelope ${env.length} point(s): ${shown.join(' → ')}`;
+    });
+    const noAudio = Object.keys(now).length && !after.playlist.clips.some((c) => c.kind === 'audio' && c.track === track - 1);
+    return ok(`Track ${track} updated: ${parts.join('; ')}.${noAudio ? ` Note: track ${track} has no audio clips yet, and envelopes only shape audio clips.` : ''}`);
+  });
+
+  tool('comp_takes', {
+    title: 'Comp takes on the master track',
+    description: 'Comp a performance from takes on separate playlist tracks, as in Soundtrack Pro\'s Multitake Editor: say which track plays ' +
+      'each stretch of time and the master track plays it. Each region plays its track\'s audio clips from its start to the next region\'s ' +
+      'start (the last one to until); that stretch goes silent on the take\'s own track, so mute the take tracks (update_track mute) to hear ' +
+      'only the comp. Neighbouring regions crossfade over crossfadeMs centred on the boundary. The first call makes a new track the master ' +
+      'track; later calls replace what it plays between the first region\'s start and until, keep the rest, and crossfade where the two ' +
+      'meet (a take meeting itself just continues). Patterns are not comped: only audio clips. Fine-tune sections afterwards with ' +
+      'update_clips (ids in brackets; gainDb and fades work on sections).',
+    inputSchema: {
+      projectId: projectIdArg,
+      regions: z.array(z.object({
+        track: z.number().int().min(1).max(MAX_TRACKS).describe('1-based playlist track (a take) whose audio this region plays'),
+        bar: z.number().min(1).optional().describe('Where the region starts: 1-based bar, fractions ok (2.5 = halfway through bar 2)'),
+        seconds: z.number().min(0).optional().describe('Or where it starts, in seconds from the song start')
+      })).min(1).max(64).describe('Regions in time order, each running until the next one starts; give each a bar or seconds, not both'),
+      untilBar: z.number().min(1).optional().describe('Where the last region ends: a 1-based bar line (9 = the end of bar 8)'),
+      untilSeconds: z.number().min(0).optional().describe('Or where it ends, in seconds'),
+      crossfadeMs: z.number().min(0).max(2000).optional().describe('Crossfade at each boundary between regions (default 20; 0 = a hard cut). Shortened where a region is shorter'),
+      shape: z.enum(FADE_SHAPES).optional().describe('Crossfade shape (default log: equal power, right between different takes; linear between parts of one take)')
+    },
+    annotations: A.edit
+  }, async ({ projectId, regions, untilBar, untilSeconds, crossfadeMs = 20, shape = 'log' }) => {
+    const p = await load(projectId);
+    const bar = ticksPerBar(p);
+    const ticksPerSec = (p.bpm / 60) * PPQ;
+    const tickOf = (o, label) => {
+      if ((o.bar === undefined) === (o.seconds === undefined)) throw new Error(`${label}: give either a bar or seconds (exactly one)`);
+      return Math.round(o.bar !== undefined ? (o.bar - 1) * bar : o.seconds * ticksPerSec);
+    };
+    const starts = regions.map((r, i) => tickOf(r, `Region ${i + 1}`));
+    const until = tickOf({ bar: untilBar, seconds: untilSeconds }, 'until (untilBar or untilSeconds)');
+    const bounds = [...starts, until];
+    for (let i = 1; i < bounds.length; i++) {
+      if (bounds[i] <= bounds[i - 1]) throw new Error(`${i < starts.length ? `Region ${i + 1}` : 'until'} must come after region ${i}'s start: give the regions in time order`);
+    }
+    const tracks = p.playlist.tracks;
+    let comp = compTrackIndex(p);
+    for (const [i, r] of regions.entries()) {
+      if (r.track > tracks.length) throw new Error(`Region ${i + 1}: track ${r.track} doesn't exist (${tracks.length} tracks)`);
+      if (r.track - 1 === comp) throw new Error(`Region ${i + 1}: track ${r.track} is the master track; name the take tracks`);
+    }
+    const ops = [];
+    if (comp < 0) {
+      if (tracks.length >= MAX_TRACKS) throw new Error(`No room for a master track (max ${MAX_TRACKS} tracks)`);
+      ops.push(...newMasterTrackOps(p, uid('trk')));
+      comp = tracks.length;
+    }
+    const xf = Math.round((crossfadeMs / 1000) * ticksPerSec);
+    const edit = compOps(p, comp, regions.map((r, i) => ({ refId: tracks[r.track - 1].id, start: starts[i] })), until, { xf, shape, newId: () => uid('clip') });
+    ops.push(...edit.ops);
     await backend.applyOps(p.id, ops);
-    return ok(`Track ${track} updated.`);
+    const at = (t) => `bar ${Math.round((t / bar + 1) * 100) / 100}`;
+    const lines = regions.map((r, i) => `${at(bounds[i])}–${at(bounds[i + 1])} from track ${r.track} [${edit.ids[i]}]`);
+    const empty = regions.filter((r, i) => !p.playlist.clips.some((c) => c.kind === 'audio' && c.track === r.track - 1 && c.start < bounds[i + 1] && c.start + c.length > bounds[i])).map((r) => r.track);
+    const playing = [...new Set(regions.map((r) => r.track))].filter((t) => !tracks[t - 1].mute);
+    return ok(`Comped ${regions.length} region(s) on the master track (track ${comp + 1}): ${lines.join('; ')}. ` +
+      `${edit.crossfades ? `${edit.crossfades} crossfade(s): ${crossfadeMs} ms, ${shape}${edit.short ? ' (shorter where a region is shorter)' : ''}.` : ''}` +
+      `${empty.length ? ` Warning: track(s) ${[...new Set(empty)].join(', ')} have no audio clips in their region, so it is silent.` : ''}` +
+      `${playing.length ? ` Track(s) ${playing.join(', ')} still play outside their regions: mute them to hear only the comp.` : ''}`);
   });
 
   // ---------------------------------------------------------------- automation

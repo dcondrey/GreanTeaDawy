@@ -1,6 +1,6 @@
 // Shared helpers for MCP tool modules.
 import { z } from 'zod';
-import { STEP, ticksPerBar, isRomanNumeral, romanToChord, maxPatternLength, MAX_PATTERN_BARS } from '@greanteadawy/core';
+import { STEP, compTrackIndex, ticksPerBar, isRomanNumeral, romanToChord, maxPatternLength, MAX_PATTERN_BARS } from '@greanteadawy/core';
 
 export { z };
 
@@ -46,6 +46,8 @@ export function pickTrack(p, refId) {
   const existing = p.playlist.clips.find((c) => c.refId === refId);
   if (existing) return existing.track;
   const used = new Set(p.playlist.clips.map((c) => c.track));
+  const comp = compTrackIndex(p);
+  if (comp >= 0) used.add(comp); // the master track holds only sections
   for (let i = 0; i < 500; i++) if (!used.has(i)) return i;
   return 0;
 }

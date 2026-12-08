@@ -263,11 +263,23 @@ test('sample library: replacements and uploads must hold audio, names are cleane
   assert.equal((await up(Buffer.alloc(0))).status, 400);
   // text dressed up as compressed audio
   for (const name of ['t.mp3', 't.ogg', 't.flac']) assert.equal((await put(orig.id, Buffer.from('definitely not audio, just words'), name)).status, 400, name);
-  // a replacement that loses the race against a delete leaves no file behind (same extension: same file name)
+  // a replacement that loses the race against a delete leaves no file behind (same extension: same file name).
+  // Its audio check waits for the delete's reply, so it writes the new file after the delete took the old one.
   const victim = (await up(makeWav(0.3), 'victim.wav')).body;
-  const racing = srv.samples.replaceFile(victim.id, (await user.get('/api/me')).body.user.id, { buffer: makeWav(3), originalName: 'x.wav', mime: 'audio/wav' });
-  assert.equal((await user.del(`/api/samples/${victim.id}`)).status, 200);
-  await assert.rejects(racing, /not found/);
+  const userId = (await user.get('/api/me')).body.user.id;
+  const ingest = srv.samples.ingest;
+  let deleted;
+  const afterDelete = new Promise((resolve) => { deleted = resolve; });
+  srv.samples.ingest = async (...args) => { await afterDelete; return ingest.apply(srv.samples, args); };
+  try {
+    const racing = assert.rejects(srv.samples.replaceFile(victim.id, userId, { buffer: makeWav(3), originalName: 'x.wav', mime: 'audio/wav' }), /not found/);
+    assert.equal((await user.del(`/api/samples/${victim.id}`)).status, 200);
+    deleted();
+    await racing;
+  } finally {
+    deleted();
+    delete srv.samples.ingest;
+  }
   const files = await (await import('node:fs/promises')).readdir(path.join(srv.dataDir, 'samples'));
   assert.ok(!files.some((f) => f.startsWith(victim.id)), files.join(','));
   const after = await fetch(`${srv.base}/api/samples/${orig.id}/file?v=1`, { headers: { cookie: user.cookie } });

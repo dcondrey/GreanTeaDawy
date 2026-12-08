@@ -64,6 +64,7 @@ export function installKeyboard() {
       return;
     }
     if (e.target.closest?.('.piano-roll-grid, .playlist-grid') && ['Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
+    if (e.code === 'KeyW' && e.target.closest?.('.playlist-grid')) return; // the playlist's Timeslice tool, not a note
     if (e.code === 'ArrowDown' && e.shiftKey) return;
     if (e.code === 'Minus' && !e.repeat) { const o = Math.max(0, st.kbOctave - 1); st.setPref('kbOctave', o); st.toast(`Keyboard octave C${o}`, 'info', 1000); return; }
     if (e.code === 'Equal' && e.shiftKey && !e.repeat) { const o = Math.min(8, st.kbOctave + 1); st.setPref('kbOctave', o); st.toast(`Keyboard octave C${o}`, 'info', 1000); return; }
@@ -118,6 +119,9 @@ export const SHORTCUTS = [
   ['Piano roll: ↑ ↓ (Shift = octave), ← →', 'Transpose / nudge selected notes'],
   ['Playlist: click / drag', 'Paint the selected pattern, drag clips, edges resize/trim, right-click for options'],
   ['Playlist: Shift+drag, Ctrl+A, Ctrl+D, Del', 'Duplicate clips, select all, duplicate selection, delete'],
+  ['Playlist: an audio clip\'s top corners', 'Drag: fade in / out (Alt: off the grid) · double-click a fade: its shape (Fade Selector), length or removal'],
+  ['Playlist: Alt+D / Alt+G', 'Fade in to / out from the playhead: the selected audio clips there, or all of them'],
+  ['Playlist envelope rows (track ▸)', 'Click the line or double-click: add a point · drag: move (Alt: free) · Shift/Ctrl+click or drag across: select · ↑↓ ←→ nudge · Del: delete · double-click a point: type a value'],
   ['Wave editor: drag / Shift+click / double-click', 'Select a range / extend it / select everything'],
   ['Wave editor: Space, Ctrl+Z, Ctrl+Shift+Z', 'Play the selection; undo / redo (the editor\'s own history)'],
   ['Wave editor: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A, Del, + / −', 'Cut, copy, paste, select all, delete, zoom'],

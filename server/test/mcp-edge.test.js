@@ -1,7 +1,7 @@
 // Regression tests for MCP tool edge cases found in QA.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, ticksPerBar } from '@greanteadawy/core';
+import { applyOps, ticksPerBar, PPQ } from '@greanteadawy/core';
 import { startServer, agent, mcpClient, callTool, openSocket, waitFor } from './helpers.js';
 
 let srv;
@@ -197,4 +197,80 @@ test('round 2: project/replace without ids replicates identically', async () => 
   const strip = (x) => JSON.stringify({ ...x, rev: 0, updatedAt: 0, createdAt: 0, ownerId: 0 });
   assert.equal(strip(replica), strip(server));
   sock.ws.close();
+});
+
+test('update_track draws a volume envelope from bars or seconds, and a bad point changes nothing', async () => {
+  const before = await project();
+  const bar = ticksPerBar(before);
+  const fourSeconds = Math.round(4 * (before.bpm / 60) * PPQ);
+  const text = await call('update_track', { track: 2, volumeEnvelope: [{ bar: 1, db: 0 }, { seconds: 4, db: -12 }, { bar: 5, db: -60 }] });
+  assert.match(text, /volume envelope 3 point\(s\): 0 dB @ bar 1 → -12 dB @ bar [\d.]+ → silent @ bar 5\./);
+  assert.match(text, /no audio clips/);
+  assert.deepEqual((await project()).playlist.tracks[1].envelopes.volume.map((q) => q.t), [0, fourSeconds, 4 * bar]);
+  await fails(call('update_track', { track: 2, volumeEnvelope: [{ bar: 2, seconds: 1, db: -3 }] }), /exactly one/);
+  await fails(call('update_track', { track: 2, volumeEnvelope: [{ bar: 1, db: 0 }, { db: -3 }] }), /point 2: give either bar or seconds/);
+  assert.equal((await project()).playlist.tracks[1].envelopes.volume.length, 3, 'a rejected call changes nothing');
+  assert.match(await call('get_project'), /TRACK ENVELOPES[^\n]*\n {2}Track 2 volume: 0 dB @ bar 1 → -12 dB @ bar [\d.]+ → silent @ bar 5/);
+  // a pan envelope sits beside it; each call replaces only the envelopes it names
+  assert.match(await call('update_track', { track: 2, panEnvelope: [{ bar: 1, pan: -1 }, { bar: 3, pan: 0.25 }] }),
+    /Track 2 updated: pan envelope 2 point\(s\): L 100% @ bar 1 → R 25% @ bar 3\./);
+  assert.deepEqual((await project()).playlist.tracks[1].envelopes.pan, [{ t: 0, v: 0 }, { t: 2 * bar, v: 0.625 }]);
+  assert.equal((await project()).playlist.tracks[1].envelopes.volume.length, 3);
+  await fails(call('update_track', { track: 2, panEnvelope: [{ bar: 1, pan: -1.5 }] }), /pan/);
+  const both = await call('update_track', { track: 2, volumeEnvelope: [], panEnvelope: [] });
+  assert.match(both, /volume envelope removed; pan envelope removed\.$/);
+  assert.ok(!('envelopes' in (await project()).playlist.tracks[1]));
+  await fails(call('update_track', { track: 2 }), /volumeEnvelope and\/or panEnvelope/);
+});
+
+test('comp_takes makes the master track, crossfades the boundaries, and a later comp replaces only its span', async () => {
+  // an earlier test replaced the project: back to 120 bpm, and tracks 6-8 for the takes (empty: this checks the layout)
+  const have = (await project()).playlist.tracks.length;
+  const setup = [{ type: 'project/update', patch: { bpm: 120 } }, ...(have < 8 ? [{ type: 'track/add', count: 8 - have }] : [])];
+  assert.equal((await user.post(`/api/projects/${pid}/ops`, { ops: setup })).status, 200);
+  const before = await project();
+  const bar = ticksPerBar(before);
+  await fails(call('comp_takes', { regions: [{ track: 6, bar: 3 }, { track: 7, bar: 2 }], untilBar: 5 }), /time order/);
+  await fails(call('comp_takes', { regions: [{ track: 6, bar: 1, seconds: 1 }], untilBar: 5 }), /exactly one/);
+  await fails(call('comp_takes', { regions: [{ track: 99, bar: 1 }], untilBar: 5 }), /doesn't exist/);
+  assert.deepEqual((await project()).playlist, before.playlist);
+  const text = await call('comp_takes', { regions: [{ track: 6, bar: 1 }, { track: 7, bar: 3 }], untilBar: 5, crossfadeMs: 50 });
+  let p = await project();
+  const comp = p.playlist.tracks.findIndex((t) => t.comp);
+  assert.equal(comp, before.playlist.tracks.length);
+  assert.match(text, new RegExp(`master track \\(track ${comp + 1}\\)`));
+  assert.match(text, /track\(s\) 6, 7 have no audio clips/);
+  const take = (i) => p.playlist.tracks[i].id;
+  const sections = () => p.playlist.clips.filter((c) => c.kind === 'section').sort((a, b) => a.start - b.start)
+    .map((c) => [c.refId, c.start, c.length, c.offset, c.fadeIn, c.fadeOut, c.fadeInShape, c.fadeOutShape]);
+  // 50 ms at 120 bpm = 10 ticks, centred on bar 3 (tick 768): the left section runs on 5 ticks, the right starts 5 early
+  assert.deepEqual(sections(), [
+    [take(5), 0, 2 * bar + 5, 0, 0, 10, 'log', 'log'],
+    [take(6), 2 * bar - 5, 2 * bar + 5, 2 * bar - 5, 10, 0, 'log', 'log']
+  ]);
+  assert.match(await call('get_project'), new RegExp(`Track ${comp + 1} "Master track" \\(MASTER TRACK\\): section of track 6`));
+  // bars 2-3 from track 8 (20 ms = 4 ticks): the neighbours are cut back and crossfade into it, on the same master track
+  await call('comp_takes', { regions: [{ track: 8, bar: 2 }], untilBar: 4 });
+  p = await project();
+  assert.equal(p.playlist.tracks.filter((t) => t.comp).length, 1);
+  assert.deepEqual(sections(), [
+    [take(5), 0, bar + 2, 0, 0, 4, 'log', 'log'],
+    [take(7), bar - 2, 2 * bar + 4, bar - 2, 4, 4, 'log', 'log'],
+    [take(6), 3 * bar - 2, bar + 2, 3 * bar - 2, 4, 0, 'log', 'log']
+  ]);
+  // bar 2 from track 6 again: that take meets itself and just continues (no new section), crossfading into track 8's
+  const first = p.playlist.clips.find((c) => c.kind === 'section' && c.start === 0).id;
+  assert.match(await call('comp_takes', { regions: [{ track: 6, bar: 2 }], untilBar: 3 }), new RegExp(`bar 2–bar 3 from track 6 \\[${first}\\]\\. 1 crossfade\\(s\\): 20 ms, log\\.`));
+  p = await project();
+  assert.deepEqual(sections(), [
+    [take(5), 0, 2 * bar + 2, 0, 0, 4, 'log', 'log'],
+    [take(7), 2 * bar - 2, bar + 4, 2 * bar - 2, 4, 4, 'log', 'log'],
+    [take(6), 3 * bar - 2, bar + 2, 3 * bar - 2, 4, 0, 'log', 'log']
+  ]);
+  await fails(call('comp_takes', { regions: [{ track: comp + 1, bar: 1 }], untilBar: 2 }), /is the master track/);
+  await call('update_clips', { clips: [{ clipId: first, gainDb: -6, fadeOutSteps: 1 }] });
+  p = await project();
+  assert.deepEqual([Math.round(p.playlist.clips.find((c) => c.id === first).gain * 1000), p.playlist.clips.find((c) => c.id === first).fadeOut], [501, 24]);
+  await fails(call('update_clips', { clips: [{ clipId: first, rate: 2 }] }), /rate only to audio clips/);
+  await fails(call('update_clips', { clips: [{ clipId: first, track: 1 }] }), /master track/);
 });

@@ -3,8 +3,9 @@
 // Works with both AudioContext (realtime) and OfflineAudioContext (WAV export).
 import {
   PPQ, ticksPerBar, patternLength, songLength, patternNotesInRange, songNotesInRange,
-  songAudioInRange, songAudioCovering, songAutomationInRange, automationValueAt, swingTicks,
-  EFFECTS, getChannel, isSpatialObject, SPATIAL_PARAMS, spatialFromNorm, instrumentDefaults
+  audioWindowsInRange, audioWindowsCovering, windowSpan, songAutomationInRange, automationValueAt, swingTicks,
+  EFFECTS, getChannel, isSpatialObject, SPATIAL_PARAMS, spatialFromNorm, instrumentDefaults,
+  envelopeValueAt, envelopeTicks, envelopeGain, envelopePan, TRACK_ENVELOPE_PARAMS, clipFadeLengths, clipFadeGain, FADE_FRACTIONS
 } from '@greanteadawy/core';
 import { playNote, Voice } from './instruments.js';
 import { prewarmModels, prewarmRange } from './modelPool.js';
@@ -17,6 +18,11 @@ import { setParam, denormalize } from './dsp.js';
 const LOOKAHEAD = 0.12; // seconds
 const INTERVAL = 25; // ms
 const AUTOMATION_STEP = 12; // ticks between automation points (1/32 note)
+
+// track pan envelopes: constant power with the centre at unity (Logic's "-3 dB compensated" law), θ: 0 left … π/2 right
+const panTheta = (v) => ((envelopePan(v) + 1) * Math.PI) / 4;
+const panGainL = (v) => Math.SQRT2 * Math.cos(panTheta(v));
+const panGainR = (v) => Math.SQRT2 * Math.sin(panTheta(v));
 
 // Each sample's revision (it goes up when the wave editor replaces the audio). Sample files are cached as immutable,
 // so the revision is part of the URL; shared by the realtime engine and offline renders.
@@ -57,6 +63,7 @@ export class AudioEngine {
     this.bpm = 130;
     this.inserts = [];
     this.strips = new Map();
+    this.trackStrips = new Map(); // playlist track id -> { gain, pan, driven } (its envelopes), made when audio first plays on it
     this.voices = new Set();
     this.monoLast = new Map();
     this.samples = new Map();
@@ -94,6 +101,7 @@ export class AudioEngine {
     if (!prev || prev.bpm !== project.bpm) this.setBpm(project.bpm);
     this.syncMixer(prev);
     this.syncChannels();
+    this.syncTracks();
     this.loadNeededSamples(project);
     preparePlugins(this.ctx, project);
     if (this.realtime) {
@@ -318,6 +326,75 @@ export class AudioEngine {
         this.strips.delete(id);
       }
     }
+  }
+
+  /**
+   * A track whose volume envelope is gone goes back to 0 dB, and its panner comes and goes with its pan envelope;
+   * strips of tracks that are gone are dropped. (Tracks that keep their envelopes are set by the transport on play.)
+   */
+  syncTracks() {
+    const ids = new Set();
+    for (const t of this.project.playlist.tracks) {
+      ids.add(t.id);
+      const s = this.trackStrips.get(t.id);
+      if (!s) continue;
+      this.routeTrackStrip(s, t);
+      if (!s.driven.has('volume') || t.envelopes?.volume?.length) continue;
+      s.driven.delete('volume');
+      this.automated.delete(`track:${t.id}:volume`);
+      // after the transport's 12 ms stop fade, so a track the envelope had silenced doesn't blip back in
+      s.gain.gain.cancelScheduledValues(this.ctx.currentTime);
+      s.gain.gain.setValueAtTime(1, this.ctx.currentTime + 0.05);
+    }
+    for (const [id, s] of this.trackStrips) {
+      if (ids.has(id)) continue;
+      try { s.gain.disconnect(); } catch { /* ignore */ }
+      this.trackStrips.delete(id);
+    }
+  }
+
+  /**
+   * A playlist track's strip: a GainNode into the clip bus, plus a pan stage only while the track has a pan envelope.
+   * A plain gain keeps the channel layout (a mono clip stays mono until the master pans it), so a track without a pan
+   * envelope at 0 dB sounds exactly as it did without strips.
+   */
+  trackStrip(id) {
+    let s = this.trackStrips.get(id);
+    if (!s) {
+      s = { gain: this.ctx.createGain(), pan: null, driven: new Set() }; // driven: params an envelope has moved
+      s.gain.connect(this.clipBus());
+      this.trackStrips.set(id, s);
+      this.routeTrackStrip(s, this.project?.playlist.tracks.find((t) => t.id === id));
+    }
+    return s;
+  }
+
+  routeTrackStrip(s, track) {
+    const wantPan = !!track?.envelopes?.pan?.length;
+    if (wantPan === !!s.pan) return;
+    s.gain.disconnect();
+    if (wantPan) {
+      // mono becomes L = R (as the clip bus makes it in any stereo mix), then each side is scaled by √2·cos/sin θ:
+      // a centred pan changes nothing, and a sweep keeps its power (a StereoPanner would drop mono 3 dB at centre)
+      s.gain.channelCount = 2;
+      s.gain.channelCountMode = 'explicit';
+      const split = this.ctx.createChannelSplitter(2);
+      const merge = this.ctx.createChannelMerger(2);
+      const l = this.ctx.createGain();
+      const r = this.ctx.createGain();
+      s.gain.connect(split);
+      split.connect(l, 0).connect(merge, 0, 0);
+      split.connect(r, 1).connect(merge, 0, 1);
+      merge.connect(this.clipBus());
+      s.pan = { merge, l, r };
+      return;
+    }
+    s.pan.merge.disconnect();
+    s.pan = null;
+    s.gain.channelCountMode = 'max';
+    s.driven.delete('pan');
+    this.automated.delete(`track:${track?.id}:pan`);
+    s.gain.connect(this.clipBus());
   }
 
   // ------------------------------------------------------------------ samples
@@ -553,9 +630,20 @@ export class AudioEngine {
 
   /**
    * Play (part of) an audio clip from `time`: `intoTicks` into the clip, stopping at `maxTicks` (loop end).
-   * Applies the clip's gain, fades (plus a few ms anti-click ramp at every edge) and playback rate (repitch).
+   * Applies the clip's gain, shaped fades (plus a few ms anti-click ramp at every edge) and playback rate (repitch).
    */
-  playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity) {
+  /** Play a stretch of an audio clip (core `audioWindows`) from song tick `from`, stopping at song tick `end`. */
+  playWindow(w, time, from, end) {
+    const span = windowSpan(w, from, end);
+    if (span) this.playAudioClip(w.clip, time, span.into, span.until, w.section && { section: w.section, at: span.sectionAt });
+  }
+
+  /**
+   * Play an audio clip's ticks [intoTicks, maxTicks) from `time` through its track's strip, or, `via` a master track
+   * section ({ section, at: the section-local tick at intoTicks }), through the master track with the section's own
+   * gain and fades on top.
+   */
+  playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity, via = null) {
     const buf = this.samples.get(clip.refId);
     if (!buf) return;
     const ticksPerSec = (this.bpm / 60) * PPQ;
@@ -568,7 +656,8 @@ export class AudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = speed;
-    const v = new Voice(this.ctx, this.clipBus(), time);
+    const track = this.project?.playlist.tracks[via ? via.section.track : clip.track];
+    const v = new Voice(this.ctx, track ? this.trackStrip(track.id).gain : this.clipBus(), time);
     v.add(src);
     const g = this.ctx.createGain();
     src.connect(g).connect(v.out);
@@ -577,19 +666,24 @@ export class AudioEngine {
     const level = clip.gain ?? 1;
     const tps = ticksPerSec;
     const at = (tick) => time + (tick - intoTicks) / tps;
-    const fadeIn = Math.min(clip.fadeIn || 0, clip.length);
-    const fadeOut = Math.min(clip.fadeOut || 0, clip.length - fadeIn);
-    const valueAt = (t) => {
-      const fin = fadeIn ? Math.min(1, Math.max(0, (t - at(0)) / (fadeIn / tps))) : 1;
-      const fout = fadeOut ? Math.min(1, Math.max(0, (at(clip.length) - t) / (fadeOut / tps))) : 1;
-      return level * fin * fout;
-    };
+    const { fadeIn, fadeOut } = clipFadeLengths(clip);
+    const sec = via?.section;
+    const secAt = (tick) => time + (tick - via.at) / tps; // when the section reaches its own tick
+    const secGain = sec ? (t) => (sec.gain ?? 1) * clipFadeGain(sec, via.at + (t - time) * tps) : () => 1;
+    const valueAt = (t) => level * clipFadeGain(clip, intoTicks + (t - time) * tps) * secGain(t);
     const end = time + playable;
     const edge = Math.min(0.003, playable / 3);
     const gain = g.gain;
     gain.setValueAtTime(0, time);
-    // the envelope is piecewise linear between these points, so linear ramps through them reproduce it exactly
-    const points = [time + edge, at(fadeIn), at(clip.length - fadeOut), end - edge]
+    // linear ramps through these points: exact for linear fades (piecewise linear), and a curved fade gets its samples
+    const curve = (shape, from, len, map = at) => (shape && shape !== 'linear' && len > 0 ? FADE_FRACTIONS.map((f) => map(from + f * len)) : []);
+    const secFades = sec ? clipFadeLengths(sec) : { fadeIn: 0, fadeOut: 0 };
+    const secPoints = [
+      ...(secFades.fadeIn ? [secAt(secFades.fadeIn), ...curve(sec.fadeInShape, 0, secFades.fadeIn, secAt)] : []),
+      ...(secFades.fadeOut ? [secAt(sec.length - secFades.fadeOut), ...curve(sec.fadeOutShape, sec.length - secFades.fadeOut, secFades.fadeOut, secAt)] : [])
+    ];
+    const points = [time + edge, at(fadeIn), at(clip.length - fadeOut), end - edge,
+      ...curve(clip.fadeInShape, 0, fadeIn), ...curve(clip.fadeOutShape, clip.length - fadeOut, fadeOut), ...secPoints]
       .filter((t) => t >= time + edge && t <= end - edge)
       .sort((a, b) => a - b);
     for (const t of points) gain.linearRampToValueAtTime(valueAt(t), t);
@@ -669,6 +763,12 @@ export class AudioEngine {
       }
       return null;
     }
+    if (target.type === 'track') {
+      if (!TRACK_ENVELOPE_PARAMS.includes(target.param) || !this.project?.playlist.tracks.some((t) => t.id === target.id)) return null;
+      const s = this.trackStrip(target.id);
+      if (target.param === 'pan') return s.pan ? { key: `track:${target.id}:pan`, params: [s.pan.l.gain, s.pan.r.gain], maps: [panGainL, panGainR], rest: () => 1 } : null;
+      return { key: `track:${target.id}:volume`, params: [s.gain.gain], map: envelopeGain, rest: () => 1 };
+    }
     if (target.type === 'effect') {
       const ins = this.inserts[target.index];
       const fx = ins?.fx.find((f) => f.id === target.effectId);
@@ -691,15 +791,17 @@ export class AudioEngine {
     const r = this.resolveTarget(target);
     if (!r) return;
     this.automated.add(r.key);
-    const val = r.map(value);
-    for (const prm of r.params) {
+    if (target.type === 'track') this.trackStrips.get(target.id).driven.add(target.param);
+    const maps = r.maps ?? r.params.map(() => r.map); // maps: one per param (a track's pan drives its L and R gains)
+    r.params.forEach((prm, i) => {
+      const x = maps[i](value);
       if (first) {
         prm.cancelScheduledValues(time);
-        prm.setValueAtTime(val, time);
+        prm.setValueAtTime(x, time);
       } else {
-        prm.linearRampToValueAtTime(val, time);
+        prm.linearRampToValueAtTime(x, time);
       }
-    }
+    });
   }
 
   /** Put an automated parameter back to its own (non-automated) value at `time`. */
@@ -811,7 +913,7 @@ export class Transport {
     this.finished = false;
     if (mode === 'song') {
       const loopEnd = this.loopRange().end;
-      for (const clip of songAudioCovering(this.project, pos)) this.engine.playAudioClip(clip, t0, pos - clip.start, loopEnd - clip.start);
+      for (const w of audioWindowsCovering(this.project, pos)) this.engine.playWindow(w, t0, pos, loopEnd);
     }
     this.engine.forEachPump((n) => n.sync({ time: t0, tick: pos, bpm: this.engine.bpm }));
     this.schedule();
@@ -896,7 +998,7 @@ export class Transport {
     this.engine.forEachPump((n) => n.sync({ time, tick: startTick, bpm: this.engine.bpm }));
     if (this.mode === 'song') {
       const loopEnd = this.loopRange().end;
-      for (const clip of songAudioCovering(this.project, startTick)) this.engine.playAudioClip(clip, time, startTick - clip.start, loopEnd - clip.start);
+      for (const w of audioWindowsCovering(this.project, startTick)) this.engine.playWindow(w, time, startTick, loopEnd);
     }
     this.onLoop?.(time);
   }
@@ -939,9 +1041,26 @@ export class Transport {
           first = false;
         }
       }
+      // track envelopes run for the whole song: set at the start of every range (a fresh value on play and loop,
+      // a ramp otherwise), on a 1/32 grid and at every point
+      for (const tr of p.playlist.tracks) {
+        if (!tr.envelopes) continue;
+        for (const param of TRACK_ENVELOPE_PARAMS) {
+          const pts = tr.envelopes[param];
+          if (!pts?.length) continue;
+          const target = { type: 'track', id: tr.id, param };
+          const ticks = envelopeTicks(pts, from, to, AUTOMATION_STEP);
+          if (ticks[0] !== from) ticks.unshift(from);
+          let first = this.autoFirst;
+          for (const t of ticks) {
+            eng.applyAutomation(target, envelopeValueAt(pts, t), Math.max(now, this.timeAt(t)), first);
+            first = false;
+          }
+        }
+      }
       this.autoFirst = false;
       const loopEnd = this.loopRange().end;
-      for (const clip of songAudioInRange(p, from, to)) eng.playAudioClip(clip, Math.max(now, this.timeAt(clip.start)), 0, loopEnd - clip.start);
+      for (const w of audioWindowsInRange(p, from, to)) eng.playWindow(w, Math.max(now, this.timeAt(w.start)), w.start, loopEnd);
     }
     const chans = new Map(p.channels.map((c) => [c.id, c]));
     for (const n of notes) {

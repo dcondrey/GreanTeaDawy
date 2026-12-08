@@ -298,13 +298,16 @@ test('recorder: a take from the (fake) microphone, alone and over the song, save
   await expect.poll(() => rec.getByRole('meter').getAttribute('data-db').then(Number), { timeout: 10000 }).toBeGreaterThan(-40);
   // microphone only
   await rec.locator('select').nth(2).selectOption('none');
+  const t0 = Date.now();
   await rec.getByRole('button', { name: 'Record' }).click();
   await page.waitForTimeout(1200);
   await rec.getByRole('button', { name: 'Stop' }).click();
+  // the take can't outlast the time between the two clicks, however long a loaded machine takes to make them
+  const span = (Date.now() - t0) / 1000;
   await expect(rec.locator('.rec-take')).toHaveCount(1, { timeout: 15000 });
   const take1 = await state((s) => s.samples.find((x) => /^Take 1/.test(x.name)));
   expect(take1.duration).toBeGreaterThan(0.9);
-  expect(take1.duration).toBeLessThan(1.8);
+  expect(take1.duration).toBeLessThan(span + 0.1);
   const folders = await state((s) => s.sampleFolders.map((f) => f.name));
   expect(folders).toContain('Recordings');
   expect(take1.folderId).toBe(await state((s) => s.sampleFolders.find((f) => f.name === 'Recordings').id));

@@ -5,8 +5,10 @@ import { toStepString, isStepLike, formatNoteList } from './notation.js';
 import { INSTRUMENTS } from './instruments.js';
 import { EFFECTS } from './effects.js';
 import { isSpatialObject } from './spatial.js';
+import { formatEnvelopeValue, TRACK_ENVELOPE_PARAMS } from './envelopes.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
+const shaped = (shape) => (shape && shape !== 'linear' ? `${shape} ` : ''); // a fade's shape, when it isn't linear
 
 export function summarizeProject(project, { notes = true, maxNotes = 64 } = {}) {
   const bar = ticksPerBar(project);
@@ -56,13 +58,19 @@ export function summarizeProject(project, { notes = true, maxNotes = 64 } = {}) 
       let name = c.refId;
       if (c.kind === 'pattern') name = project.patterns.find((p) => p.id === c.refId)?.name || c.refId;
       if (c.kind === 'automation') name = `auto:${project.automations.find((a) => a.id === c.refId)?.name || c.refId}`;
-      if (c.kind === 'audio') {
-        const extra = [
-          c.gain !== undefined && c.gain !== 1 && `${r2(20 * Math.log10(Math.max(1e-4, c.gain)))} dB`,
-          c.rate !== undefined && c.rate !== 1 && `rate ×${c.rate}`,
-          c.fadeIn && `fade in ${r2(c.fadeIn / STEP)} steps`, c.fadeOut && `fade out ${r2(c.fadeOut / STEP)} steps`
-        ].filter(Boolean);
-        name = `audio:${c.refId}${extra.length ? ` (${extra.join(', ')})` : ''}`;
+      const extra = [
+        c.gain !== undefined && c.gain !== 1 && `${r2(20 * Math.log10(Math.max(1e-4, c.gain)))} dB`,
+        c.rate !== undefined && c.rate !== 1 && `rate ×${c.rate}`,
+        c.fadeIn && `${shaped(c.fadeInShape)}fade in ${r2(c.fadeIn / STEP)} steps`,
+        c.fadeOut && `${shaped(c.fadeOutShape)}fade out ${r2(c.fadeOut / STEP)} steps`
+      ].filter(Boolean);
+      if (c.kind === 'audio') name = `audio:${c.refId}${extra.length ? ` (${extra.join(', ')})` : ''}`;
+      if (c.kind === 'section') {
+        // what it plays and the source range it silences (the same bars unless the section was slipped)
+        const src = project.playlist.tracks.findIndex((x) => x.id === c.refId);
+        const srcName = src >= 0 ? `track ${src + 1}${project.playlist.tracks[src].name !== `Track ${src + 1}` ? ` "${project.playlist.tracks[src].name}"` : ''}` : c.refId;
+        const from = c.offset !== c.start ? ` from its bar ${r2(c.offset / bar) + 1}` : '';
+        name = `section of ${srcName}${from} (silent there${extra.length ? `; ${extra.join(', ')}` : ''})`;
       }
       const whole = c.start % bar === 0 && c.length % bar === 0;
       const where = whole
@@ -70,10 +78,22 @@ export function summarizeProject(project, { notes = true, maxNotes = 64 } = {}) 
         : `at bar ${r2(c.start / bar) + 1} for ${r2(c.length / bar)} bars`;
       return `${name} ${where}${c.mute ? ' (muted)' : ''} [${c.id}]`;
     });
-    lines.push(`  Track ${t + 1}${track?.name && track.name !== `Track ${t + 1}` ? ` "${track.name}"` : ''}${track?.mute ? ' (MUTED)' : ''}: ${items.join('; ')}`);
+    lines.push(`  Track ${t + 1}${track?.name && track.name !== `Track ${t + 1}` ? ` "${track.name}"` : ''}${track?.comp ? ' (MASTER TRACK)' : ''}${track?.mute ? ' (MUTED)' : ''}: ${items.join('; ')}`);
   }
   if (project.markers?.length) {
     lines.push(`MARKERS: ${project.markers.map((m) => `${m.name} @ bar ${r2(m.tick / bar) + 1} [${m.id}]`).join(' · ')}`);
+  }
+  const enveloped = project.playlist.tracks.map((t, i) => ({ t, i })).filter(({ t }) => t.envelopes);
+  if (enveloped.length) {
+    lines.push('TRACK ENVELOPES (keyframes across the song; they shape the audio clips on their track):');
+    for (const { t, i } of enveloped) {
+      for (const param of TRACK_ENVELOPE_PARAMS) {
+        const pts = t.envelopes[param];
+        if (!pts?.length) continue;
+        const shown = pts.slice(0, 16).map((p) => `${formatEnvelopeValue(param, p.v)} @ bar ${r2(p.t / bar) + 1}`);
+        lines.push(`  Track ${i + 1}${t.name !== `Track ${i + 1}` ? ` "${t.name}"` : ''} ${param}: ${shown.join(' → ')}${pts.length > 16 ? ` … +${pts.length - 16} more` : ''}`);
+      }
+    }
   }
   lines.push('');
   const sp = project.spatial;

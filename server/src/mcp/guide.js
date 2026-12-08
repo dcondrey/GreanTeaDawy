@@ -154,7 +154,19 @@ GreanTeaDawy is an FL Studio-style DAW in the browser. Everything you change app
 - render_mix save=true keeps a 24-bit WAV (bitDepth 16 = dithered). export_stems writes one WAV per channel (with its
   insert FX and sends, without the master bus) for mixing engineers and collaborators.
 - Audio clips: add_audio_clip/update_clips take gainDb, fadeInSteps/fadeOutSteps and fit="repitch" (or rate) to play
-  a loop at the project tempo by changing its speed (pitch moves with it, like a turntable).
+  a loop at the project tempo by changing its speed (pitch moves with it, like a turntable). Fades have a shape
+  (fadeInShape/fadeOutShape): linear, log (fast start: the equal-power "+3 dB" fade), exp (slow start, natural for most
+  fade-ins) or scurve. To crossfade two clips on a track, overlap them and set the earlier clip's fadeOutSteps and the
+  later clip's fadeInSteps to the overlap: shape log for different recordings, linear between parts of one take.
+- Track envelopes (update_track volumeEnvelope / panEnvelope): keyframes across the whole song for the AUDIO clips on a
+  track, e.g. duck a music bed 8-10 dB under a vocal phrase with 0.3-0.5 s ramps either side, ride a quiet line up,
+  or pan a recording. Points take bar or seconds; volume glides in dB (0 = unchanged, -54 = silent), pan is -1..1.
+  Patterns don't follow them: automate their channel/insert with add_automation instead.
+- Comping (comp_takes): with several takes of a part on separate tracks, choose the take for each stretch of time; the
+  master track plays the chosen stretches, crossfaded (20 ms, log by default; put boundaries in gaps between words or
+  notes), and each stretch goes silent on its take's track. Mute the take tracks to hear only the comp. Comping again
+  over part of the span replaces just that part and crossfades into what stays (a take meeting itself just
+  continues). Only audio clips are comped; users comp the same way with the playlist's Timeslice tool.
 
 ## Safety nets
 - save_version before big changes; restore_version to go back. undo reverts your own last change.

@@ -7,10 +7,13 @@ import { INSTRUMENTS, makeInstrument, sanitizeParams } from './instruments.js';
 import { EFFECTS, createEffect } from './effects.js';
 import {
   createChannel, createPattern, createClip, createTrack, createMixerInsert, createAutomation, createMarker,
-  normalizeProject, sanitizeNote, normalizeKey, audioClipFields, MAX_NUDGE_MS, MAX_MARKERS
+  normalizeProject, sanitizeNote, normalizeKey, audioClipFields, AUDIO_CLIP_KEYS, sectionClipFields, SECTION_CLIP_KEYS,
+  MAX_NUDGE_MS, MAX_MARKERS
 } from './model.js';
+import { compTrackIndex, sectionSource } from './comp.js';
 import { SCALES } from './music.js';
 import { normalizeInsertSpatial, normalizeProjectSpatial, SPATIAL_PARAMS } from './spatial.js';
+import { TRACK_ENVELOPE_PARAMS, MAX_ENVELOPE_POINTS, sanitizeEnvelope } from './envelopes.js';
 
 export const OP_TYPES = [
   'project/update', 'project/replace',
@@ -227,6 +230,22 @@ function sanitizePoints(points, length) {
     .sort((a, b) => a.t - b.t);
 }
 
+/** track/update envelopes: { volume | pan: [{ t, v }] } replaces that envelope; null or [] removes it. */
+function setEnvelopes(track, env) {
+  req(env && typeof env === 'object' && !Array.isArray(env), 'envelopes must be an object such as { volume: [{ t, v }] }');
+  for (const [param, list] of Object.entries(env)) {
+    req(TRACK_ENVELOPE_PARAMS.includes(param), `Unknown envelope "${param}" (envelopes: ${TRACK_ENVELOPE_PARAMS.join(', ')})`);
+    req(list === null || Array.isArray(list), `envelopes.${param} must be a list of points or null`);
+    req(!list || list.length <= MAX_ENVELOPE_POINTS, `An envelope holds at most ${MAX_ENVELOPE_POINTS} points`);
+  }
+  for (const [param, list] of Object.entries(env)) {
+    const pts = sanitizeEnvelope(list, param);
+    if (pts.length) (track.envelopes ||= {})[param] = pts;
+    else if (track.envelopes) delete track.envelopes[param];
+  }
+  if (track.envelopes && !Object.keys(track.envelopes).length) delete track.envelopes;
+}
+
 /** Apply one op to an immer draft. */
 export function applyOp(d, op) {
   req(op && typeof op.type === 'string', 'Op must have a type');
@@ -390,7 +409,8 @@ export function applyOp(d, op) {
     case 'track/add': {
       req(d.playlist.tracks.length < MAX_TRACKS, `Max ${MAX_TRACKS} playlist tracks`);
       const count = Math.max(1, Math.min(op.ids?.length || op.count || 1, MAX_TRACKS - d.playlist.tracks.length));
-      for (let i = 0; i < count; i++) d.playlist.tracks.push(createTrack(d.playlist.tracks.length, { ...(op.track || {}), id: op.ids?.[i] }));
+      // a master track is made with track/update (one per project, checked there)
+      for (let i = 0; i < count; i++) d.playlist.tracks.push(createTrack(d.playlist.tracks.length, { ...(op.track || {}), comp: false, id: op.ids?.[i] }));
       return;
     }
     case 'track/update': {
@@ -400,6 +420,8 @@ export function applyOp(d, op) {
       if ('name' in patch) t.name = str(patch.name) || t.name;
       if ('color' in patch) t.color = patch.color ? str(patch.color, 16) : null;
       if ('mute' in patch) t.mute = !!patch.mute;
+      if ('envelopes' in patch) setEnvelopes(t, patch.envelopes);
+      if ('comp' in patch) setCompTrack(d, op.index, !!patch.comp);
       return;
     }
     case 'clip/add': {
@@ -412,6 +434,7 @@ export function applyOp(d, op) {
           d.playlist.tracks.push(createTrack(d.playlist.tracks.length, { id: `${clip.id}-t${d.playlist.tracks.length}` }));
         }
         req(clip.track < d.playlist.tracks.length, `Track ${clip.track + 1} is out of range (max ${MAX_TRACKS} tracks)`);
+        validatePlacement(d, clip);
         d.playlist.clips.push(clip);
       }
       return;
@@ -425,10 +448,12 @@ export function applyOp(d, op) {
         if ('length' in u) c.length = Math.max(1, Math.round(num(u.length, c.length)));
         if ('offset' in u) c.offset = Math.max(0, Math.round(num(u.offset, c.offset)));
         if ('mute' in u) c.mute = !!u.mute;
-        if (c.kind === 'audio' && ['gain', 'fadeIn', 'fadeOut', 'rate'].some((k) => k in u)) Object.assign(c, audioClipFields(u, audioClipFields(c)));
+        if (c.kind === 'audio' && AUDIO_CLIP_KEYS.some((k) => k in u)) Object.assign(c, audioClipFields(u, audioClipFields(c)));
+        if (c.kind === 'section' && SECTION_CLIP_KEYS.some((k) => k in u)) Object.assign(c, sectionClipFields(u, sectionClipFields(c)));
         if ('track' in u) {
           const t = Math.round(num(u.track, c.track));
           req(t >= 0 && t < d.playlist.tracks.length, `Track ${t + 1} is out of range (${d.playlist.tracks.length} tracks)`);
+          validatePlacement(d, { ...c, track: t });
           c.track = t;
         }
         if ('refId' in u) {
@@ -545,7 +570,31 @@ export function applyOp(d, op) {
 function validateClipRef(d, clip) {
   if (clip.kind === 'pattern') req(d.patterns.some((p) => p.id === clip.refId), `Pattern ${clip.refId} not found`);
   if (clip.kind === 'automation') req(d.automations.some((a) => a.id === clip.refId), `Automation ${clip.refId} not found`);
+  if (clip.kind === 'section') req(sectionSource(d, clip) >= 0, `A section takes its audio from another playlist track: track ${clip.refId} not found (or it is the master track)`);
   // audio clips reference the global sample library; not validated here
+}
+
+/** The master (comp) track holds only sections, and sections only sit there. */
+function validatePlacement(d, clip) {
+  const comp = compTrackIndex(d);
+  if (clip.kind === 'section') req(comp >= 0 && clip.track === comp, comp >= 0 ? `Sections go on the master track (track ${comp + 1})` : 'Sections need a master track: make one first');
+  else req(clip.track !== comp, `Track ${comp + 1} is the master track: it holds only sections of other tracks`);
+}
+
+/** Make a track the master (comp) track, or an ordinary one again (its sections go with it, in the same undo step). */
+function setCompTrack(d, index, on) {
+  const t = d.playlist.tracks[index];
+  if (!on) {
+    if (!t.comp) return;
+    delete t.comp;
+    d.playlist.clips = d.playlist.clips.filter((c) => !(c.kind === 'section' && c.track === index));
+    return;
+  }
+  if (t.comp) return;
+  const comp = compTrackIndex(d);
+  req(comp < 0, `Track ${comp + 1} is already the master track`);
+  req(!d.playlist.clips.some((c) => c.track === index), `Track ${index + 1} has clips: the master track starts empty (use an empty track)`);
+  t.comp = true;
 }
 
 /** Apply a list of ops, returning a new (structurally shared) project. Throws on invalid ops. */
@@ -589,7 +638,7 @@ export function describeOps(ops, project) {
       case 'channel/move': return `Moved channel ${name(project?.channels, op.id)}`;
       case 'pattern/move': return `Moved pattern ${name(project?.patterns, op.id)}`;
       case 'track/add': return `Added ${op.ids?.length || op.count || 1} playlist track(s)`;
-      case 'track/update': return `Edited playlist track ${op.index + 1}${op.patch?.name ? ` "${op.patch.name}"` : ''}`;
+      case 'track/update': return `Edited playlist track ${op.index + 1}${op.patch?.name ? ` "${op.patch.name}"` : ''}${op.patch?.envelopes ? ` (${Object.keys(op.patch.envelopes).join(', ')} envelope)` : ''}`;
       case 'mixer/add': return `Added ${op.ids?.length || op.count || 1} mixer insert(s)`;
       case 'automation/add': return `Added automation ${op.automation?.name || ''}`;
       case 'automation/update': return `Edited automation ${name(project?.automations, op.id)}`;

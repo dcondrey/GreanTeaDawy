@@ -64,5 +64,6 @@ GreanTeaDawy patterns are the building blocks and the playlist is the timeline.
 ## Checks
 
 - Every section start has a marker (`set_markers` to rename/add); `get_project` shows the playlist by track.
-- No accidental silence: clips shorter than their section, muted tracks (`update_track`), patterns placed past the end.
+- No accidental silence: clips shorter than their section, muted tracks (`update_track`), patterns placed past the end,
+  or a track volume envelope left at -54 dB (`get_project` lists TRACK ENVELOPES).
 - `save_version` before rearranging; `copy_bars` repeats sections (bar ranges are inclusive: 9–16 = 8 bars).

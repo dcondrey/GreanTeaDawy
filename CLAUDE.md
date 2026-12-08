@@ -22,6 +22,10 @@ packages/core/   @greanteadawy/core — shared by server AND browser (keep it de
   src/audioedit.js    sample edits on clips { sampleRate, channels } (cut/paste/fades/gain/normalize/reverse/speed/stretch…),
                       applyEdit = one named op (what edit_sample sends); every op returns a NEW clip (undo keeps old ones)
   src/autotune.js     YIN pitch tracking, vibrato-proof note segmentation, correction curve, TD-PSOLA, WSOLA, pitch shift
+  src/envelopes.js    track volume/pan envelopes (points { t, v }, values, sampling)
+  src/fades.js overlaps.js   fade shapes/curves; what a clip dropped on audio does (crossfade | truncate | mix)
+  src/comp.js         the master (comp) track: sections, compOps (re-comping), what each take still plays
+  src/timeslice.js    edits across a Timeslice selection (F crossfade, Alt+Z trim, transition-point crossfades)
   src/midi.js wav.js (multichannel/extensible + extra chunks) summary.js timeline.js constants.js
 server/src/
   index.js            createServer(): express app, security headers, auth, /api, /mcp, static client, WebSocket hub
@@ -32,7 +36,7 @@ server/src/
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)
   plugins.js zip.js sandbox.js   user plugins: store + worklet harness, hardened zip reader, generator sandbox page
-  mcp/                tools.js (server factory), tools/*.js (78 tools; production.js = groove/fills/transitions,
+  mcp/                tools.js (server factory), tools/*.js (79 tools; production.js = groove/fills/transitions,
                       export.js, spatial.js, plugins.js), guide.js (what Claude reads: notation + mixing-by-numbers),
                       prompts.js, http.js, stdio.js
 client/src/

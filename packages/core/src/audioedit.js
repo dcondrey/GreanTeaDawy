@@ -3,6 +3,7 @@
 // never touches its input, so the editor can keep earlier clips for undo. Ranges are frames [start, end).
 import { autotune, pitchShiftClip, timeStretch } from './autotune.js';
 import { resampleChannels } from './resample.js';
+import { FADE_CURVES, fadeShape } from './fades.js';
 
 const MAX_SECONDS = 20 * 60;
 
@@ -126,16 +127,9 @@ export function silenceRange(clip, start, end) {
   return out;
 }
 
-const CURVES = {
-  linear: (x) => x,
-  exp: (x) => x * x, // slow start: a natural-sounding fade for most material
-  log: (x) => Math.sqrt(x),
-  scurve: (x) => 0.5 - 0.5 * Math.cos(Math.PI * x)
-};
-
 /** Fade in or out over [start, end). curve: linear | exp | log | scurve. */
 export function fadeRange(clip, start, end, direction = 'in', curve = 'linear') {
-  const f = CURVES[curve] || CURVES.linear;
+  const f = FADE_CURVES[fadeShape(curve)];
   return processRange(clip, start, end, (v, i, n) => {
     const x = n <= 1 ? 1 : i / (n - 1);
     return v * f(direction === 'in' ? x : 1 - x);
