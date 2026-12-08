@@ -102,6 +102,10 @@ This is **not a CUDA measurement** and says nothing about GPU speed or VRAM.
   9.3 cents (p90 46.5), 97.8% of voiced frames kept; 5 of 5 source onsets matched within 50 ms, median 5.0 ms;
   WeSpeaker cosine to the reference 0.395 -> 0.746 (the converted voice moved toward the reference; this model is
   speaker-, not singer-aware, so it is a sanity check only).
+- Re-run 2026-12-07 on an image rebuilt from the committed `workers/gpu/` (`docker build -t greanteadawy-gpu:committed
+  workers/gpu`), same fixture and settings: 260.2 s (about 43x real time), container peak 3.95 GB, median F0 error
+  10.6 cents (p90 39.8), 98.8% voiced frames kept, onsets 5/5 (median 5.0 ms), cosine to the reference 0.395 -> 0.714,
+  RMS ratio 1.00, all criteria pass. Runtimes vary with host load.
 - Not measured: CUDA runtime/VRAM, a passage longer than 6 s, listening quality (the metrics do not judge
   naturalness). The sample is one singer pair; do not generalise.
 
