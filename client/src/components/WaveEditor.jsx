@@ -1,5 +1,6 @@
 // The wave editor: open a sample, select, cut/copy/paste, fades, gain, normalise, reverse, speed, stretch, pitch shift
-// and pitch correction (the Pitch tab), with undo/redo; save as a new sample or over the original (every project that
+// and pitch correction (the Pitch tab), spectral repair, noise reduction and click repair (the Spectrum tab), with undo/redo
+// and a history list (every named edit, click one to go back to that state); save as a new sample or over the original (every project that
 // uses it changes, after a warning that says which).
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { clipLength, sliceClip, deleteRange, insertClip, cropClip, waveformPeaks, nearestZeroCrossing } from '@greanteadawy/core';
@@ -10,6 +11,7 @@ import { Icon } from './ui/Icon.jsx';
 import { useElementSize, capturePointer } from '../lib/hooks.js';
 import { decodeSample, editClip, clipToBuffer, saveClipAsSample, replaceSampleAudio } from '../lib/audioEdit.js';
 import { PitchView } from './PitchView.jsx';
+import { Spectrogram } from './Spectrogram.jsx';
 
 const HISTORY_BYTES = 256 * 1024 * 1024; // undo keeps whole clips: drop the oldest steps beyond this
 const RULER = 18;
@@ -29,6 +31,7 @@ export function fmtTime(sec) {
   return `${m}:${(sec - m * 60).toFixed(3).padStart(6, '0')}`;
 }
 
+const TABS = [['wave', 'Wave'], ['pitch', 'Pitch'], ['spectrum', 'Spectrum']];
 const STEPS = [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
 function bufferFor(ctx, clip) {
@@ -135,6 +138,22 @@ function viewAround(len, center, span) {
   return { start: a, end: a + s };
 }
 
+/** "used in 2 projects (5 clips)" / "not used in any project". */
+function usageText(usage) {
+  if (!usage?.length) return 'Not used in any project';
+  const clips = usageClips(usage);
+  return `Used in ${usage.length} project${usage.length > 1 ? 's' : ''}${clips ? ` (${clips} clip${clips > 1 ? 's' : ''})` : ' (as an instrument)'}`;
+}
+const usageClips = (usage) => (usage || []).reduce((a, u) => a + (u.clips || 0), 0);
+
+/** The edit history as rows: state 0 is the audio as opened, state i the result of edit i. */
+function historyRows(doc) {
+  const edits = [...doc.past, ...doc.future];
+  return Array.from({ length: edits.length + 1 }, (_, index) => ({
+    index, label: edits[index - 1]?.label, detail: edits[index - 1]?.detail || '', current: index === doc.past.length, future: index > doc.past.length
+  }));
+}
+
 export function WaveEditor() {
   const open = useStore((s) => !!s.windows.waveEditor?.open);
   const sampleId = useStore((s) => s.editSampleId);
@@ -152,6 +171,9 @@ export function WaveEditor() {
   const docRef = useRef(null); // the document as rendered last (edits that finish later check it hasn't changed)
   const bodyRef = useRef(null);
   const pitchMemory = useRef(null); // the Pitch tab's notes and settings, kept while switching tabs
+  const restoreMemory = useRef({}); // the Spectrum tab's settings and learned noise profile, likewise
+  const [showHistory, setShowHistory] = useState(false);
+  const [usage, setUsage] = useState(null); // where the open sample is used: [{ projectName, channels, clips }]
   const waveRef = useRef(null);
   const overviewRef = useRef(null);
   const playheadRef = useRef(null);
@@ -193,6 +215,7 @@ export function WaveEditor() {
       if (!live) return;
       const id = ++stateSeq;
       pitchMemory.current = null;
+      restoreMemory.current = {};
       setDoc({ key: ++docSeq, id: sample.id, name: sample.name, rev: sample.rev || 1, clip: c, past: [], future: [], stateId: id, savedId: id, loadedFor: reloadKey });
       setSel({ start: 0, end: 0 });
       setView({ start: 0, end: Math.max(1, clipLength(c)) });
@@ -201,6 +224,14 @@ export function WaveEditor() {
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, sample?.id, sample?.rev, dirty, busy, reloadKey]);
+
+  // where the open sample is used (shown beside the save buttons; asked again after a save or a replacement elsewhere)
+  useEffect(() => {
+    if (!open || !doc?.id) { setUsage(null); return undefined; }
+    let live = true;
+    api.sampleUsage([doc.id]).then((r) => { if (live) setUsage(r[doc.id] || []); }, () => { if (live) setUsage(null); });
+    return () => { live = false; };
+  }, [open, doc?.id, doc?.rev, doc?.savedId]);
 
   // closing the window lets go of the audio (and the undo history)
   useEffect(() => {
@@ -283,9 +314,9 @@ export function WaveEditor() {
   });
 
   /** A new edit state (one undo step). */
-  const commit = useCallback((next, label) => {
+  const commit = useCallback((next, label, detail = '') => {
     setDoc((d) => {
-      let past = [...d.past, { clip: d.clip, stateId: d.stateId, label }];
+      let past = [...d.past, { clip: d.clip, stateId: d.stateId, label, detail }];
       let bytes = past.reduce((a, e) => a + clipBytes(e.clip), 0) + clipBytes(next);
       while (bytes > HISTORY_BYTES && past.length > 1) { bytes -= clipBytes(past[0].clip); past = past.slice(1); }
       return { ...d, clip: next, past, future: [], stateId: ++stateSeq };
@@ -299,7 +330,7 @@ export function WaveEditor() {
   };
 
   /** Run a named edit on the selection (or the whole sample). `after(newClip)` sets the selection afterwards. */
-  const runOp = async (op, label, after) => {
+  const runOp = async (op, label, after, detail) => {
     if (!clip || busy) return;
     const ranged = hasSel ? { start: sel.start / sr, end: sel.end / sr } : {};
     setBusy(`${label}…`);
@@ -307,7 +338,7 @@ export function WaveEditor() {
       const r = await editClip(clip, { ...ranged, ...op });
       if (docRef.current?.clip !== clip) return st.toast(`${label}: the audio changed meanwhile, so the result was dropped`, 'warn');
       play?.stop();
-      commit(r.clip, label);
+      commit(r.clip, label, detail ?? (hasSel ? `${fmtTime(sel.start / sr)} – ${fmtTime(sel.end / sr)}` : 'whole sample'));
       setSel(after ? after(r.clip) : fitSel(r.clip, sel));
       setView(viewAfter(clipLength(r.clip)));
       if (r.note) st.toast(r.note, 'info', 2200);
@@ -326,7 +357,7 @@ export function WaveEditor() {
   const syncEdit = (next, label, nextSel) => {
     if (busy) return;
     play?.stop();
-    commit(next, label);
+    commit(next, label, hasSel ? `${fmtTime(sel.start / sr)} – ${fmtTime(sel.end / sr)}` : `at ${fmtTime(sel.start / sr)}`);
     setSel(nextSel);
     setView(viewAfter(clipLength(next), label === 'Trim'));
   };
@@ -346,7 +377,7 @@ export function WaveEditor() {
     play?.stop();
     setDoc((d) => {
       const prev = d.past[d.past.length - 1];
-      return { ...d, clip: prev.clip, stateId: prev.stateId, past: d.past.slice(0, -1), future: [{ clip: d.clip, stateId: d.stateId, label: prev.label }, ...d.future] };
+      return { ...d, clip: prev.clip, stateId: prev.stateId, past: d.past.slice(0, -1), future: [{ clip: d.clip, stateId: d.stateId, label: prev.label, detail: prev.detail }, ...d.future] };
     });
     const back = doc.past[doc.past.length - 1].clip;
     setSel((s) => fitSel(back, s));
@@ -358,11 +389,26 @@ export function WaveEditor() {
     play?.stop();
     setDoc((d) => {
       const next = d.future[0];
-      return { ...d, clip: next.clip, stateId: next.stateId, future: d.future.slice(1), past: [...d.past, { clip: d.clip, stateId: d.stateId, label: next.label }] };
+      return { ...d, clip: next.clip, stateId: next.stateId, future: d.future.slice(1), past: [...d.past, { clip: d.clip, stateId: d.stateId, label: next.label, detail: next.detail }] };
     });
     const fwd = doc.future[0].clip;
     setSel((s) => fitSel(fwd, s));
     setView(viewAfter(clipLength(fwd)));
+    keepFocus();
+  };
+  /**
+   * Go to state `m` of the edit history (0 = the audio as opened): the states before it become the undo steps, the ones
+   * after it stay redoable, so nothing is lost and the original is never written over.
+   */
+  const jumpTo = (m) => {
+    if (!doc || busy || m === doc.past.length) return;
+    play?.stop();
+    const states = [...doc.past.map((p) => ({ clip: p.clip, stateId: p.stateId })), { clip: doc.clip, stateId: doc.stateId }, ...doc.future.map((f) => ({ clip: f.clip, stateId: f.stateId }))];
+    const edits = [...doc.past, ...doc.future].map((e) => ({ label: e.label, detail: e.detail }));
+    const target = states[m];
+    setDoc((d) => ({ ...d, clip: target.clip, stateId: target.stateId, past: states.slice(0, m).map((x, i) => ({ ...x, ...edits[i] })), future: states.slice(m + 1).map((x, i) => ({ ...x, ...edits[m + i] })) }));
+    setSel((v) => fitSel(target.clip, v));
+    setView(viewAfter(clipLength(target.clip)));
     keepFocus();
   };
   const selectAll = () => setSel({ start: 0, end: len });
@@ -578,11 +624,12 @@ export function WaveEditor() {
         e.preventDefault();
         e.stopPropagation();
         const list = e.currentTarget;
-        useStore.setState({ editTab: tab === 'wave' ? 'pitch' : 'wave' });
+        const order = TABS.map((t) => t[0]);
+        useStore.setState({ editTab: order[(order.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length] });
         requestAnimationFrame(() => list.querySelector('[aria-selected="true"]')?.focus());
       }
     }}>
-      {[['wave', 'Wave'], ['pitch', 'Pitch']].map(([k, label]) => (
+      {TABS.map(([k, label]) => (
         // one tab stop for the group (←/→ move between tabs); a tab pressed from the keyboard keeps the focus
         <button key={k} role="tab" aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} className={tab === k ? 'on' : ''} onClick={(e) => { useStore.setState({ editTab: k }); if (e.detail !== 0) keepFocus(); }}>{label}</button>
       ))}
@@ -613,6 +660,8 @@ export function WaveEditor() {
             <span className="sep" />
             <button className={`tbtn ${play ? 'active' : ''}`} title="Play the selection, or from the cursor (Space)" aria-label={play ? 'Stop' : 'Play'} onClick={togglePlay}><Icon name={play ? 'stop' : 'play'} size={14} /></button>
             <button className={`tbtn ${loop ? 'active' : ''}`} title="Loop the selection" aria-label="Loop" aria-pressed={loop} onClick={() => setLoop(!loop)}><Icon name="loop" size={14} /></button>
+            <button className={`tbtn text ${showHistory ? 'active' : ''}`} title="Every edit applied to this audio, in order: click one to go back to that state (nothing is lost, redo still works)" aria-pressed={showHistory} data-testid="we-history-toggle"
+              onClick={() => setShowHistory((v) => !v)}>History{doc.past.length ? ` (${doc.past.length})` : ''}</button>
             <span className="sep" />
             {tab === 'wave' && (
               <>
@@ -638,12 +687,27 @@ export function WaveEditor() {
               </>
             )}
           </div>
+          {showHistory && (
+            <ol className="we-history" aria-label="Edit history" data-testid="we-history" style={{ margin: 0, padding: '2px 4px', listStyle: 'none', maxHeight: 112, overflow: 'auto', borderBottom: '1px solid var(--border)', background: 'var(--panel)', fontSize: 11 }}>
+              {historyRows(doc).map((r) => (
+                <li key={r.index} aria-current={r.current ? 'step' : undefined}>
+                  <button className="we-history-row" disabled={!!busy} onClick={() => jumpTo(r.index)} data-testid="we-history-row" title={r.current ? 'The audio as it is now' : 'Go back (or forward) to this state'}
+                    style={{ width: '100%', textAlign: 'left', padding: '1px 6px', border: 0, background: r.current ? 'rgba(245, 159, 66, 0.2)' : 'transparent', color: r.future ? 'var(--muted)' : 'var(--text)', cursor: busy ? 'default' : 'pointer', fontWeight: r.current ? 600 : 400, opacity: r.future ? 0.6 : 1 }}>
+                    {r.index === 0 ? 'Original, as opened' : `${r.index}. ${r.label}`}{r.detail ? <span className="muted"> · {r.detail}</span> : null}{r.current ? ' ◂' : ''}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
           {tab === 'wave' ? (
             <div className="we-wave we-canvas" onWheel={onWheel}>
               <canvas ref={waveRef} className="we-main" data-testid="wave-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
                 onDoubleClick={selectAll} />
               <div ref={playheadRef} className="we-playhead" />
             </div>
+          ) : tab === 'spectrum' ? (
+            <Spectrogram memory={restoreMemory} clip={clip} view={view} sel={sel} setSel={setSel} onWheel={onWheel} busy={busy}
+              runOp={runOp} playClip={playClip} stopPlay={stopPlay} playing={!!play} playheadRef={playheadRef} />
           ) : (
             <PitchView memory={pitchMemory} clip={clip} view={view} setView={setView} sel={sel} setSel={setSel} onWheel={onWheel} busy={busy} setBusy={setBusy}
               onApply={(next, label, base) => {
@@ -662,8 +726,9 @@ export function WaveEditor() {
             </span>
             {busy && <span className="we-busy" role="status">{busy}</span>}
             <span className="spacer" />
-            <button className="btn tiny" disabled={!!busy || !sample || !dirty} title="Overwrite the sample: every project that uses it plays the edited audio" onClick={replaceOriginal}>Replace original…</button>
-            <button className="btn tiny primary" disabled={!!busy} title="Keep the original and add the edited audio as a new sample" onClick={saveAsNew}>Save as new…</button>
+            {usage && <span className="muted" data-testid="we-usage" title={usage.map((u) => `${u.projectName}${u.clips ? `: ${u.clips} clip${u.clips > 1 ? 's' : ''}` : ''}${u.channels.length ? `, channel${u.channels.length > 1 ? 's' : ''} ${u.channels.join(', ')}` : ''}`).join('\n') || 'Not used in any project yet'}>{usageText(usage)}{usage.length ? ': Replace changes all of them, Save as new is a separate copy' : ''}</span>}
+            <button className="btn tiny" disabled={!!busy || !sample || !dirty} data-testid="we-replace" title={`Change the shared source: every place that uses this sample${usage?.length ? ` (${usageText(usage)})` : ''} plays the edited audio, and the original can't be brought back`} onClick={replaceOriginal}>Replace original…</button>
+            <button className="btn tiny primary" disabled={!!busy} data-testid="we-save-new" title="Keep the original untouched and save the edited audio as a separate new sample: nothing else changes until you use it (a copy for one clip or one project)" onClick={saveAsNew}>Save as new…</button>
           </div>
         </div>
       )}

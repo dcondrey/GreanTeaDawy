@@ -219,7 +219,7 @@ test('applyEdit runs named operations in seconds and rejects bad input', () => {
   assert.throws(() => applyEdit(c, { op: 'trim', start: 0.8, end: 0.2 }), /outside the sample/);
   assert.throws(() => applyEdit(c, { op: 'trim', start: 5 }), /outside the sample/);
   assert.throws(() => applyEdit(c, { op: 'explode' }), /Unknown edit/);
-  for (const op of Object.keys(EDIT_OPS)) assert.ok(applyEdit(c, { op, start: 0.1, end: 0.3, db: 1, rate: 1.5, semitones: 1 }).clip, op);
+  for (const op of Object.keys(EDIT_OPS)) assert.ok(applyEdit(c, { op, start: 0.1, end: 0.3, db: 1, rate: 1.5, semitones: 1, fLow: 400, fHigh: 800 }).clip, op);
 });
 
 const maxJump = (x) => { let m = 0; for (let i = 1; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - x[i - 1])); return m; };

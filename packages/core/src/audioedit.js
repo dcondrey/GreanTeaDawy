@@ -4,6 +4,9 @@
 import { autotune, pitchShiftClip, timeStretch } from './autotune.js';
 import { resampleChannels } from './resample.js';
 import { FADE_CURVES, fadeShape } from './fades.js';
+import { spectralAttenuate, noiseProfile, reduceNoise, repairClicks } from './restore.js';
+
+export { stftProcess, spectralAttenuate, noiseProfile, reduceNoise, repairClicks } from './restore.js';
 
 const MAX_SECONDS = 20 * 60;
 
@@ -310,6 +313,9 @@ export const EDIT_OPS = {
   speed: 'change speed and pitch together by rate 0.25-4 (turntable style)',
   stretch: 'change the length by rate 0.25-4 keeping the pitch (2 = twice as fast)',
   pitch_shift: 'shift pitch by semitones keeping the length (best on voice and solo instruments)',
+  spectral_attenuate: 'attenuate a time x frequency rectangle: start..end (seconds) and fLow..fHigh (Hz) by db (default 24, soft edges)',
+  denoise: 'reduce steady noise: noiseStart..noiseEnd (seconds) is a noise-only part to learn from (default: the quietest tenth of the sample); strength 0-1 (default 0.6); with start..end only that range',
+  declick: 'repair clicks (short impulsive outliers found in an autoregressive model residual, interpolated): sensitivity 0-1 (default 0.5), maxMs longest click (default 3); with start..end only that range',
   pitch_correct: 'auto-tune: snap the melody to key/scale (amount 0-1, speed in ms, flatten 0-1); with start..end, the notes that touch that range'
 };
 
@@ -366,6 +372,40 @@ function runEdit(clip, op) {
     case 'pitch_shift': {
       if (!Number.isFinite(op.semitones) || Math.abs(op.semitones) > 24) throw new Error('pitch_shift needs semitones between -24 and 24');
       return { clip: pitchShiftClip(clip, s, e, op.semitones) };
+    }
+    case 'spectral_attenuate': {
+      if (!Number.isFinite(op.start) || !Number.isFinite(op.end)) throw new Error('spectral_attenuate: give the time range start..end (seconds)');
+      if (!Number.isFinite(op.fLow) || !Number.isFinite(op.fHigh)) throw new Error('spectral_attenuate: give the frequency range fLow..fHigh (Hz)');
+      const db = Number.isFinite(op.db) ? op.db : 24;
+      const chans = clip.channels.map((c) => spectralAttenuate(c, sr, { start: s, end: e, fLow: op.fLow, fHigh: op.fHigh, db }));
+      return { clip: { sampleRate: sr, channels: chans }, note: `${db} dB off ${op.fLow}-${op.fHigh} Hz over ${((e - s) / sr).toFixed(2)} s` };
+    }
+    case 'denoise': {
+      const strength = Number.isFinite(op.strength) ? op.strength : 0.6;
+      const size = 2048;
+      // the noise to learn from: audio handed over by the editor (op.noise, a clip learned earlier), else noiseStart..noiseEnd
+      // of this sample, else the quietest tenth
+      const given = op.noise?.channels?.length && op.noise.sampleRate === sr ? op.noise.channels : null;
+      const hasProfile = Number.isFinite(op.noiseStart) && Number.isFinite(op.noiseEnd);
+      const [ns, ne] = hasProfile ? clampRange(clip, op.noiseStart * sr, op.noiseEnd * sr) : [0, 0];
+      let source = '';
+      const chans = clip.channels.map((c, i) => {
+        const prof = noiseProfile(c, size, given ? given[Math.min(i, given.length - 1)] : hasProfile ? c.subarray(ns, ne) : null);
+        source = prof.source;
+        return reduceNoise(c, sr, { profile: prof, strength, start: s, end: e, size });
+      });
+      return { clip: { sampleRate: sr, channels: chans }, note: `noise reduced at strength ${strength} (profile: ${source})` };
+    }
+    case 'declick': {
+      let repaired = 0;
+      let skipped = 0;
+      const chans = clip.channels.map((c) => {
+        const r = repairClicks(c, sr, { sensitivity: Number.isFinite(op.sensitivity) ? op.sensitivity : 0.5, maxMs: Number.isFinite(op.maxMs) ? op.maxMs : 3, start: s, end: e });
+        repaired += r.repaired.length;
+        skipped += r.skipped;
+        return r.samples;
+      });
+      return { clip: { sampleRate: sr, channels: chans }, note: `${repaired} click${repaired === 1 ? '' : 's'} repaired${skipped ? `, ${skipped} longer burst${skipped === 1 ? '' : 's'} left alone` : ''}` };
     }
     case 'pitch_correct': {
       const r = autotune(clip, { key: op.key, scale: op.scale, amount: op.amount, speedMs: op.speed, flatten: op.flatten, start: s, end: e });

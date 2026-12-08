@@ -189,7 +189,7 @@ export function registerSampleTools({ tool, backend, load }) {
 
   tool('edit_sample', {
     title: 'Edit sample (wave editor)',
-    description: `Edit an uploaded sample the way the studio's wave editor does (it runs in the user's browser) and save the result as a NEW sample (default, the original stays) or over the original. Operations run in order; start/end are seconds (omit both for the whole sample): ${Object.entries(EDIT_OPS).map(([k, v]) => `${k}: ${v}`).join('; ')}. pitch_correct is auto-tune for a solo voice or instrument: key + scale (default C chromatic), amount 0-1 (1), speed ms (50; 0 = robotic), flatten 0-1 (0). saveAs "replace" changes every project that uses the sample: only when the user asks for it.`,
+    description: `Edit an uploaded sample the way the studio's wave editor does (it runs in the user's browser) and save the result as a NEW sample (default, the original stays) or over the original. Operations run in order; start/end are seconds (omit both for the whole sample): ${Object.entries(EDIT_OPS).map(([k, v]) => `${k}: ${v}`).join('; ')}. pitch_correct is auto-tune for a solo voice or instrument: key + scale (default C chromatic), amount 0-1 (1), speed ms (50; 0 = robotic), flatten 0-1 (0). Restoration: spectral_attenuate (a time x frequency rectangle: start/end seconds, fLow/fHigh Hz, db), denoise (noiseStart/noiseEnd = a noise-only part to learn from, strength 0-1) and declick (sensitivity 0-1, maxMs) are real spectral / autoregressive repairs, not filters; a click or noise range that is not isolated is left alone and reported. saveAs "replace" changes every project that uses the sample: only when the user asks for it.`,
     inputSchema: {
       sampleId: z.string(),
       ops: z.array(z.object({
@@ -206,7 +206,14 @@ export function registerSampleTools({ tool, backend, load }) {
         scale: z.string().max(20).optional().describe('pitch_correct: chromatic, major, minor, dorian, … (see music_theory)'),
         amount: z.number().min(0).max(1).optional(),
         speed: z.number().min(0).max(500).optional().describe('pitch_correct: ms to reach the target'),
-        flatten: z.number().min(0).max(1).optional()
+        flatten: z.number().min(0).max(1).optional(),
+        fLow: z.number().min(0).max(192000).optional().describe('spectral_attenuate: lower edge of the rectangle in Hz'),
+        fHigh: z.number().min(1).max(192000).optional().describe('spectral_attenuate: upper edge in Hz'),
+        noiseStart: z.number().min(0).optional().describe('denoise: start (s) of a noise-only part to learn the noise from'),
+        noiseEnd: z.number().min(0).optional().describe('denoise: end (s) of that part (about 0.3 s or more)'),
+        strength: z.number().min(0).max(1).optional().describe('denoise: 0 changes nothing, 1 as much as the model allows (default 0.6)'),
+        sensitivity: z.number().min(0).max(1).optional().describe('declick: 0 = only obvious clicks, 1 = subtle ones too (default 0.5)'),
+        maxMs: z.number().min(0.1).max(5).optional().describe('declick: the longest click to repair, in ms (default 3)')
       })).min(1).max(20),
       saveAs: z.enum(['new', 'replace']).optional().describe('new (default) or replace the original'),
       name: z.string().min(1).max(800).optional().describe('Name of the new sample, ≤ 80 characters (default "<original> edit")'),
@@ -223,6 +230,12 @@ export function registerSampleTools({ tool, backend, load }) {
       if ((o.op === 'speed' || o.op === 'stretch') && o.rate === undefined) throw new Error(`${o.op} needs rate`);
       if (o.op === 'pitch_shift' && !o.semitones) throw new Error('pitch_shift needs semitones');
       if (o.op === 'gain' && o.db === undefined) throw new Error('gain needs db');
+      if (o.op === 'spectral_attenuate') {
+        if (!Number.isFinite(o.start) || !Number.isFinite(o.end)) throw new Error('spectral_attenuate needs start and end (the time range, seconds)');
+        if (!Number.isFinite(o.fLow) || !Number.isFinite(o.fHigh) || o.fHigh <= o.fLow) throw new Error('spectral_attenuate needs fLow < fHigh (Hz)');
+      }
+      if (o.op === 'denoise' && Number.isFinite(o.noiseStart) !== Number.isFinite(o.noiseEnd)) throw new Error('denoise: give both noiseStart and noiseEnd, or neither (the quietest tenth is used)');
+      if (o.op === 'denoise' && Number.isFinite(o.noiseStart) && o.noiseEnd - o.noiseStart < 0.1) throw new Error('denoise: the noise part needs at least 0.1 s (0.3 s or more is better)');
       if (Number.isFinite(o.start) && Number.isFinite(o.end) && o.end <= o.start) throw new Error(`${o.op}: end must be after start`);
       // only the first operation sees the sample's own length (a speed or trim changes it for the next ones)
       if (i === 0 && s.duration && Number.isFinite(o.start) && o.start >= s.duration) throw new Error(`${o.op}: start ${o.start}s is past the end of the sample (${s.duration}s)`);

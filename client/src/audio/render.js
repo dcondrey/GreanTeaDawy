@@ -9,6 +9,8 @@ const TAP_SIZE = 32768; // AnalyserNode history (max fftSize) — must exceed on
 /**
  * opts: {
  *   mode: 'song' | 'pattern', patternId, loops (pattern mode), tail (s), sampleRate, samples (Map of decoded buffers),
+ *   fromTick / toTick (song mode: render only that span of the song, as playback started at fromTick would; clips already
+ *   sounding at fromTick join in from their middle — the same path as a seek)
  *   bitDepth, encode (default true), onProgress(0..1),
  *   stems: [{ channelId, name } | { name, audioClips: true }]   meter these in the same pass (see below)
  * }
@@ -31,7 +33,9 @@ export async function renderProject(project, opts = {}) {
     ticks = patternLength(project, pat) * loops;
   }
   ticks = Math.max(ticks, ticksPerBar(project));
-  const seconds = (ticks / PPQ) * (60 / project.bpm) + tail;
+  const fromTick = songMode ? Math.max(0, Math.min(ticks - 1, opts.fromTick || 0)) : 0;
+  const toTick = songMode && opts.toTick > fromTick ? Math.min(ticks, opts.toTick) : ticks;
+  const seconds = ((toTick - fromTick) / PPQ) * (60 / project.bpm) + tail;
   // spatial renders: binaural stereo, a speaker layout (5.1/7.1/7.1.4) or bed + one channel per object
   const sp = opts.spatial || null;
   const outChannels = !sp || sp.mode === 'binaural' ? 2 : sp.mode === 'speakers' ? SPEAKER_LAYOUTS[sp.layout].speakers.length : 2 + sp.objectOrder.length;
@@ -55,7 +59,7 @@ export async function renderProject(project, opts = {}) {
     // than with every note scheduled up front.
     const chunk = taps || grMeter ? Math.min(0.5, (0.7 * TAP_SIZE) / sampleRate) : 1;
     collect = taps ? stemCollector(taps) : collect;
-    const endTime = transport.startOffline(playMode, patternId, ticks);
+    const endTime = transport.startOffline(playMode, patternId, toTick, 0.02, fromTick);
     transport.schedule(Math.min(endTime, chunk * 2));
     let lastReport = 0;
     for (let t = chunk; t < seconds - 0.05; t += chunk) {
@@ -75,7 +79,7 @@ export async function renderProject(project, opts = {}) {
       });
     }
   } else {
-    transport.scheduleAll(playMode, patternId, ticks);
+    transport.scheduleAll(playMode, patternId, toTick, 0.02, fromTick);
   }
   onProgress?.(0.02);
   const buffer = await ctx.startRendering();

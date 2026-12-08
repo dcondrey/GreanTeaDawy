@@ -24,6 +24,26 @@ const panTheta = (v) => ((envelopePan(v) + 1) * Math.PI) / 4;
 const panGainL = (v) => Math.SQRT2 * Math.cos(panTheta(v));
 const panGainR = (v) => Math.SQRT2 * Math.sin(panTheta(v));
 
+// Audio clips cut from one recording and still touching (a split): { next: ids whose successor continues their source
+// seamlessly, prev: ids that continue a predecessor }. Their join must not get the anti-click edge ramps (a 3 ms notch
+// in the middle of a continuous recording); a cut that doesn't continue the source keeps them.
+const JOINS = new WeakMap();
+function clipJoins(project) {
+  let j = JOINS.get(project);
+  if (j) return j;
+  j = { next: new Set(), prev: new Set() };
+  const key = (c, start, offset) => `${c.track}|${c.refId}|${c.rate}|${c.gain}|${start}|${offset}`;
+  const heads = new Map();
+  for (const c of project.playlist.clips) if (c.kind === 'audio' && !c.mute) heads.set(key(c, c.start, c.offset), c);
+  for (const c of project.playlist.clips) {
+    if (c.kind !== 'audio' || c.mute) continue;
+    const nxt = heads.get(key(c, c.start + c.length, c.offset + c.length));
+    if (nxt && nxt !== c) { j.next.add(c.id); j.prev.add(nxt.id); }
+  }
+  JOINS.set(project, j);
+  return j;
+}
+
 // Each sample's revision (it goes up when the wave editor replaces the audio). Sample files are cached as immutable,
 // so the revision is part of the URL; shared by the realtime engine and offline renders.
 const SAMPLE_REVS = new Map();
@@ -673,8 +693,12 @@ export class AudioEngine {
     const valueAt = (t) => level * clipFadeGain(clip, intoTicks + (t - time) * tps) * secGain(t);
     const end = time + playable;
     const edge = Math.min(0.003, playable / 3);
+    // a split's join continues the source exactly: no ramp there (only where this window really plays through to it)
+    const joins = !via && this.project ? clipJoins(this.project) : null;
+    const joinedIn = !!joins && intoTicks === 0 && joins.prev.has(clip.id);
+    const joinedOut = !!joins && endTick >= clip.length && playable >= dur && joins.next.has(clip.id);
     const gain = g.gain;
-    gain.setValueAtTime(0, time);
+    gain.setValueAtTime(joinedIn ? valueAt(time) : 0, time);
     // linear ramps through these points: exact for linear fades (piecewise linear), and a curved fade gets its samples
     const curve = (shape, from, len, map = at) => (shape && shape !== 'linear' && len > 0 ? FADE_FRACTIONS.map((f) => map(from + f * len)) : []);
     const secFades = sec ? clipFadeLengths(sec) : { fadeIn: 0, fadeOut: 0 };
@@ -682,12 +706,14 @@ export class AudioEngine {
       ...(secFades.fadeIn ? [secAt(secFades.fadeIn), ...curve(sec.fadeInShape, 0, secFades.fadeIn, secAt)] : []),
       ...(secFades.fadeOut ? [secAt(sec.length - secFades.fadeOut), ...curve(sec.fadeOutShape, sec.length - secFades.fadeOut, secFades.fadeOut, secAt)] : [])
     ];
-    const points = [time + edge, at(fadeIn), at(clip.length - fadeOut), end - edge,
+    const inEdge = joinedIn ? 0 : edge;
+    const outEdge = joinedOut ? 0 : edge;
+    const points = [time + inEdge, at(fadeIn), at(clip.length - fadeOut), end - outEdge,
       ...curve(clip.fadeInShape, 0, fadeIn), ...curve(clip.fadeOutShape, clip.length - fadeOut, fadeOut), ...secPoints]
-      .filter((t) => t >= time + edge && t <= end - edge)
+      .filter((t) => t >= time + inEdge && t <= end - outEdge)
       .sort((a, b) => a - b);
     for (const t of points) gain.linearRampToValueAtTime(valueAt(t), t);
-    gain.linearRampToValueAtTime(0, end);
+    gain.linearRampToValueAtTime(joinedOut ? valueAt(end) : 0, end);
     src.start(time, offset, playable * speed);
     v.end = time + playable;
     v.channelId = '__audio';
@@ -869,6 +895,7 @@ export class Transport {
     this.onLoop = null;
     this.autoFirst = true;
     this.endTime = null; // offline renders: stop (don't wrap) when reaching this time
+    this.stopTick = null; // offline range renders: audio clips are cut at this song tick
     this.finished = false;
   }
 
@@ -910,6 +937,7 @@ export class Transport {
     this.playing = true;
     this.autoFirst = true;
     this.endTime = null;
+    this.stopTick = null;
     this.finished = false;
     if (mode === 'song') {
       const loopEnd = this.loopRange().end;
@@ -1059,8 +1087,12 @@ export class Transport {
         }
       }
       this.autoFirst = false;
-      const loopEnd = this.loopRange().end;
-      for (const w of audioWindowsInRange(p, from, to)) eng.playWindow(w, Math.max(now, this.timeAt(w.start)), w.start, loopEnd);
+      const loopEnd = Math.min(this.loopRange().end, this.stopTick ?? Infinity);
+      for (const w of audioWindowsInRange(p, from, to)) {
+        // scheduled late (a throttled timer): join in from the middle rather than play from the start, late
+        const due = this.timeAt(w.start);
+        eng.playWindow(w, Math.max(now, due), w.start + Math.max(0, now - due) * this.anchor.rate, loopEnd);
+      }
     }
     const chans = new Map(p.channels.map((c) => [c.id, c]));
     for (const n of notes) {
@@ -1112,25 +1144,33 @@ export class Transport {
     }
   }
 
-  /** Offline: prepare to render `totalTicks` worth of playback from 0 (with looping). Returns the end time. */
-  startOffline(mode, patternId, totalTicks, startTime = 0.02) {
+  /**
+   * Offline: prepare to render playback from tick `fromTick` (default 0) up to `totalTicks` (with looping). Starting
+   * mid-song takes the same path as a seek: clips sounding at `fromTick` join from their middle. Returns the end time.
+   */
+  startOffline(mode, patternId, totalTicks, startTime = 0.02, fromTick = 0) {
     this.mode = mode;
     this.patternId = patternId;
     this.playing = true;
     this.finished = false;
-    this.anchor = { time: startTime, tick: 0, rate: this.rate() };
+    this.anchor = { time: startTime, tick: fromTick, rate: this.rate() };
     this.segments = [this.anchor];
-    this.cursorTick = 0;
+    this.cursorTick = fromTick;
     this.cursorTime = startTime;
     this.autoFirst = true;
-    this.engine.forEachPump((n) => n.sync({ time: startTime, tick: 0, bpm: this.engine.bpm }));
-    this.endTime = startTime + totalTicks / this.anchor.rate;
+    this.engine.forEachPump((n) => n.sync({ time: startTime, tick: fromTick, bpm: this.engine.bpm }));
+    this.endTime = startTime + (totalTicks - fromTick) / this.anchor.rate;
+    this.stopTick = totalTicks < this.loopRange().end ? totalTicks : null;
+    if (mode === 'song' && fromTick > 0) {
+      const stop = Math.min(this.loopRange().end, this.stopTick ?? Infinity);
+      for (const w of audioWindowsCovering(this.project, fromTick)) this.engine.playWindow(w, startTime, fromTick, stop);
+    }
     return this.endTime;
   }
 
   /** Offline: schedule everything up front (fallback when OfflineAudioContext.suspend is unavailable). */
-  scheduleAll(mode, patternId, totalTicks, startTime = 0.02) {
-    const endTime = this.startOffline(mode, patternId, totalTicks, startTime);
+  scheduleAll(mode, patternId, totalTicks, startTime = 0.02, fromTick = 0) {
+    const endTime = this.startOffline(mode, patternId, totalTicks, startTime, fromTick);
     for (let h = startTime; h < endTime + 1; h += 1) this.schedule(Math.min(h + 1, endTime));
     this.playing = false;
     return endTime;
