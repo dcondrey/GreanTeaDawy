@@ -361,7 +361,8 @@ export function Playlist() {
   const removeClips = (ids) => ids.length && st.dispatch([{ type: 'clip/remove', ids }]);
   /** Ripple delete: remove the clips and close the gap (their tracks, or every track), envelope points included; one undo. */
   const rippleClips = (ids, allTracks = false) => {
-    const r = rippleDelete(project, ids, { allTracks });
+    let r;
+    try { r = rippleDelete(project, ids, { allTracks }); } catch (e) { st.toast(e.message, 'error'); return; }
     if (!r.ops.length) return;
     st.dispatch(r.ops);
     setSelected(new Set());

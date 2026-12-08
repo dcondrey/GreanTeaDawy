@@ -3,7 +3,7 @@
 // A batch of these ops is one undo step and replays deterministically (no ids or randomness are involved).
 import { PPQ, STEP, FINE_TICKS, fineTick, ticksToSeconds } from './constants.js';
 import { TRACK_ENVELOPE_PARAMS, ENVELOPE_DEFAULTS, MAX_ENVELOPE_POINTS, envelopeValueAt } from './envelopes.js';
-import { compTrackIndex } from './comp.js';
+import { sectionSource } from './comp.js';
 
 const FINE_KINDS = ['audio', 'section'];
 /** Audio and section clips sit on fine ticks (1/1024 tick); every other kind stays on whole ticks. */
@@ -42,13 +42,13 @@ const insideCut = (iv, t) => iv.some(([s, e]) => t > s && t < e);
  * Ripple delete: remove clips `ids` and close the gap they leave, as one batch of ops.
  *
  * Scope (one rule): by default only the tracks the removed clips were on ripple; `allTracks` ripples every track
- * (except the master comp track, whose sections follow their takes) by the span of all the removed clips together.
+ (the master comp track too) by the span of all the removed clips together.
  * On a track the removed spans are merged; a remaining clip starting at t moves left by the length of the removed
  * spans before t, so the clips after a cut keep their spacing. A clip that starts before a removed span and ends after
  * it (it straddles the cut) stays where it is. Audio source offsets are untouched: the audio under a clip does not
- * change, only where the clip sits. Envelope points on the rippled tracks move the same way (`envelopes`); points
- * strictly inside a removed span go with it, those on its edges collapse onto the cut. Sections keep their take in
- * time (their offset moves with them, as when dragged).
+ * change, only where the clip sits. Master-track sections keep playing the same take audio: their source position
+ * follows their source track's ripple, and a ripple removing audio a section plays is refused (throws). Envelope points on the rippled tracks move the same way (`envelopes`); points
+ * strictly inside a removed span go with it, those on its edges collapse onto the cut.
  *
  * Returns { ops, removed (count), shifted (count of clips moved), span (ticks closed on the first affected track) }.
  */
@@ -58,12 +58,11 @@ export function rippleDelete(project, ids, { allTracks = false, envelopes = true
   const removed = clips.filter((c) => gone.has(c.id));
   if (!removed.length) return { ops: [], removed: 0, shifted: 0, span: 0 };
   const tracks = project.playlist.tracks;
-  const comp = compTrackIndex(project);
   const spans = (list) => mergeIntervals(list.map((c) => [c.start, c.start + c.length]));
   const cuts = new Map(); // track index -> merged intervals
   if (allTracks) {
     const iv = spans(removed);
-    tracks.forEach((_, i) => { if (i !== comp || removed.some((c) => c.track === comp)) cuts.set(i, iv); });
+    tracks.forEach((_, i) => cuts.set(i, iv));
   } else {
     for (const t of new Set(removed.map((c) => c.track))) cuts.set(t, spans(removed.filter((c) => c.track === t)));
   }
@@ -71,14 +70,25 @@ export function rippleDelete(project, ids, { allTracks = false, envelopes = true
   const updates = [];
   for (const c of clips) {
     if (gone.has(c.id)) continue;
+    if (c.kind === 'section') {
+      // a section plays its source track's ticks [offset, offset + length): it follows that audio when the source
+      // track ripples, and its own place moves with the master track's cut
+      const src = cuts.get(sectionSource(project, c));
+      if (src?.some(([x, y]) => x < c.offset + c.length && y > c.offset)) {
+        throw new Error(`Ripple delete would remove audio that master-track section at tick ${c.start} plays: re-comp or remove that section first`);
+      }
+      const offset = Math.max(0, quant(c, c.offset - (src ? cutBefore(src, c.offset) : 0)));
+      const own = cuts.get(c.track);
+      const start = Math.max(0, quant(c, c.start - (own ? cutBefore(own, c.start) : 0)));
+      if (offset !== c.offset || start !== c.start) updates.push({ id: c.id, start, offset });
+      continue;
+    }
     const iv = cuts.get(c.track);
     if (!iv) continue;
-    let shift = cutBefore(iv, c.start);
-    if (c.kind === 'section') shift = Math.min(shift, c.offset);
+    const shift = cutBefore(iv, c.start);
     if (shift <= 0) continue;
     const start = Math.max(0, quant(c, c.start - shift));
-    if (start === c.start) continue;
-    updates.push({ id: c.id, start, ...(c.kind === 'section' && { offset: Math.max(0, quant(c, c.offset - (c.start - start))) }) });
+    if (start !== c.start) updates.push({ id: c.id, start });
   }
 
   const ops = [{ type: 'clip/remove', ids: removed.map((c) => c.id) }];

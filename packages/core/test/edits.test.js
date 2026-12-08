@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  audioWindows,
   applyOps, createDefaultProject, rippleDelete, rollEdit, slipClip, adjacentAudio, envelopeEdgePoints, copyClipSettings, pasteClipSettings,
   formatTimecode, ticksToSamples, audioRoomTicks, envelopeValueAt, MAX_ENVELOPE_POINTS, PPQ, STEP
 } from '../src/index.js';
@@ -73,14 +74,28 @@ test('ripple delete keeps fine-tick positions exact and replays deterministicall
   assert.deepEqual(rippleDelete(p, ['nope']).ops, []);
 });
 
-test('ripple delete of a section keeps its take in time; the comp track is skipped by allTracks', () => {
-  let p = project([audio('a', 0, 0, 100), audio('b', 0, 100, 100)]);
+test('ripple delete and master-track sections: they keep playing the same take audio, or the ripple is refused', () => {
+  let p = project([audio('a', 0, 0, 100), audio('b', 0, 100, 100), audio('c', 0, 200, 200)]);
   p = applyOps(p, [{ type: 'track/update', index: 2, patch: { comp: true } }]);
-  p = applyOps(p, [{ type: 'clip/add', clips: [{ id: 'sec', kind: 'section', refId: p.playlist.tracks[0].id, track: 2, start: 300, length: 100, offset: 300 }] }]);
-  const q = applyOps(p, rippleDelete(p, ['b'], { allTracks: true }).ops);
+  p = applyOps(p, [{ type: 'clip/add', clips: [{ id: 'sec', kind: 'section', refId: p.playlist.tracks[0].id, track: 2, start: 300, length: 80, offset: 300 }] }]);
+  // what the section plays: the source clip and its ticks
+  const heard = (q) => audioWindows(q).filter((w) => w.section?.id === 'sec').map((w) => [w.clip.id, w.into, w.until]);
+  const before = heard(p);
+  assert.deepEqual(before, [['c', 100, 180]]);
+  // only the source track ripples: the section stays put on the master track and still plays c's ticks 100..180
+  const q = applyOps(p, rippleDelete(p, ['b']).ops);
   assert.equal(clip(q, 'sec').start, 300);
-  const r = applyOps(p, rippleDelete(p, ['sec']).ops);
-  assert.equal(r.playlist.clips.length, 2);
+  assert.equal(clip(q, 'sec').offset, 200);
+  assert.deepEqual(heard(q), before);
+  // every track ripples: the section moves left with the song and still plays the same audio
+  const r = applyOps(p, rippleDelete(p, ['b'], { allTracks: true }).ops);
+  assert.equal(clip(r, 'sec').start, 200);
+  assert.deepEqual(heard(r), before);
+  // removing audio the section plays is refused (nothing changes)
+  assert.throws(() => rippleDelete(p, ['c']), /master-track section/);
+  // removing the section itself is fine
+  const s2 = applyOps(p, rippleDelete(p, ['sec']).ops);
+  assert.equal(s2.playlist.clips.length, 3);
 });
 
 test('roll edit: the shared edge moves, the audio under both clips keeps its time', () => {

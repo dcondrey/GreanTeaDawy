@@ -713,7 +713,7 @@ Remove clips from the playlist (ripple=true also closes the gap). Filters combin
 | `toBar` | integer |  | Last bar of the range (inclusive) |
 | `all` | boolean |  |  |
 | `ripple` | boolean |  | Ripple delete: also close the gap. Clips after a removed one on the same track move left by the removed length (several removed clips count once where they overlap), and that track's volume/pan envelope points after the cut move with them (points inside the cut go; those on its edges meet at the cut). Without it the removed clips leave a gap. One undo step |
-| `rippleAllTracks` | boolean |  | With ripple: close the gap on every track (except the master comp track), not only the tracks the removed clips were on |
+| `rippleAllTracks` | boolean |  | With ripple: close the gap on every track (the master comp track too), not only the tracks the removed clips were on. Master-track sections keep playing the same take audio; a ripple that would remove audio a section plays is refused |
 
 ### `copy_bars`
 
