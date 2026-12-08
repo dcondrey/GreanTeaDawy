@@ -182,6 +182,7 @@ export function SampleLibrary() {
     { label: 'Add as sampler channel', onClick: () => addSamplerChannel(s) },
     { label: 'Edit in wave editor', onClick: () => openSampleEditor(s.id) },
     { label: 'Separate speakers…', onClick: () => { useStore.setState({ speakersSampleId: s.id }); st.openWindow('speakers'); } },
+    { label: 'Change voice…', onClick: () => { useStore.setState({ speakersSampleId: s.id, speakersFocus: 'voice' }); st.openWindow('speakers'); } },
     { label: 'Move to folder', submenu: moveMenu([s.id], folderKey(s)) },
     { label: 'Rename…', onClick: () => rename(s) },
     '-',

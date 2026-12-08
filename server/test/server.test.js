@@ -213,7 +213,14 @@ test('speakers: REST and MCP report missing models, reject non-WAV and foreign s
   const mcp = await mcpClient(srv.base, (await user.post('/api/me/tokens', { name: 'speech' })).body.token);
   const call = callTool(mcp);
   assert.match(await call('speech_status'), /sherpa-onnx|✘/);
+  assert.match(await call('speech_status'), /Voice conversion: unavailable \(no GPU worker/);
   await assert.rejects(call('diarize_sample', { sampleId: up.body.id }), /Missing speech model|sherpa-onnx/);
+  // voice conversion: someone else's sample is not found, and without a GPU worker the reply says how to set one up
+  const before = (await user.get('/api/samples')).body.length;
+  assert.equal((await other.post(`/api/samples/${up.body.id}/voice`, { voiceSampleId: up.body.id })).status, 404);
+  assert.equal((await user.post(`/api/samples/${up.body.id}/voice`, {})).status, 400);
+  await assert.rejects(call('convert_voice', { sampleId: up.body.id, voiceSampleId: up.body.id }), /GPU_WORKER=local or runpod/);
+  assert.equal((await user.get('/api/samples')).body.length, before);
   await mcp.close();
   await user.del(`/api/samples/${up.body.id}`);
 });

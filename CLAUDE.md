@@ -35,8 +35,12 @@ server/src/
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)
+  gpu.js              optional GPU worker client (RunPod Serverless /run + /status, or the local container's /runsync)
+  voiceConvert.js     convert_voice: a WAV range in another sample's voice (options, range reads, GPU parts in order);
+                      voice-worker.js (worker thread) + voiceAudio.js: voiced regions, ≤30 s jobs cut in breaths,
+                      the reference, cross-faded re-assembly at the source's loudness
   plugins.js zip.js sandbox.js   user plugins: store + worklet harness, hardened zip reader, generator sandbox page
-  mcp/                tools.js (server factory), tools/*.js (81 tools; production.js = groove/fills/transitions,
+  mcp/                tools.js (server factory), tools/*.js (82 tools; production.js = groove/fills/transitions,
                       export.js, spatial.js, plugins.js), guide.js (what Claude reads: notation + mixing-by-numbers),
                       prompts.js, http.js, stdio.js
 client/src/
@@ -55,6 +59,9 @@ client/src/
                       Recorder.jsx
                       … one file per window (Playlist, ChannelRack, PianoRoll, Mixer, …) + ui/ primitives
 client/public/        recorder-worklet.js (served as /recorder-worklet.js: CSP script-src 'self' allows addModule)
+workers/gpu/          the GPU worker container: handler.py (RunPod handler, JSON jobs, MIT), seedvc.py (voice-convert,
+                      GPL-3.0 like Seed-VC: the image is GPL-3.0 as a whole), fetch_models.py (pinned, hashed weights),
+                      Dockerfile (docs/gpu-worker.md)
 e2e/                  Playwright specs (real browser + MCP client acting as Claude)
 plugins/examples/     example plugins (npm run plugin:pack -- --examples → plugins/dist/*.zip)
 skills/               music-production skills for Claude Desktop / claude.ai users (npm run skills:pack)

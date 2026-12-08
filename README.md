@@ -52,6 +52,9 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 78 music-pro
   position data or an experimental **ADM BWF** ([docs/spatial.md](docs/spatial.md)).
 - **Speaker separation** — find who speaks when, align a pasted script or mark speaker changes, and save each speaker
   as its own WAV (optional models, see [user guide](docs/user-guide.md#separate-speakers)).
+- **Change a voice** — a sung or spoken passage in another person's voice, from a few seconds of them (Seed-VC on an
+  optional [GPU worker](docs/gpu-worker.md): RunPod Serverless or Docker on this computer; see
+  [user guide](docs/user-guide.md#change-a-voice)).
 - **Export formats** — WAV (16/24-bit), and with ffmpeg on the server MP3, AAC, Ogg Vorbis, Opus, FLAC, Apple
   Lossless, AIFF (Settings → Audio export shows what's available).
 - **Plugins** — add your own **instruments** (DSP code or multisampled), **effects** and **note generators** as `.zip`
@@ -78,7 +81,7 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 78 music-pro
 **Claude integration (MCP)**
 
 - **Streamable HTTP** (`/mcp`) and **stdio** (for Claude Desktop) transports.
-- 78 tools: projects, sounds, drums, chords (symbols or roman numerals, jazz/neo-soul voicings), basslines (degree
+- 82 tools: projects, sounds, drums, chords (symbols or roman numerals, jazz/neo-soul voicings), basslines (degree
   lines with 808 slides), melodies, rolls, transforms, arrangement with markers, automation, mixer and effects,
   samples, versions, undo, play/stop, MIDI and stem export.
 - **Production tools** — `apply_groove` (boom bap, Dilla, lo-fi, trap, drill, house, afrobeats feels), `add_fill`

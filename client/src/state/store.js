@@ -83,6 +83,7 @@ export const useStore = create((set, get) => ({
   sampleFolders: [], // [{ id, name, count }] A–Z; samples without a folder are "Unfiled"
   editSampleId: null, // the sample open in the wave editor
   speakersSampleId: null, // the sample the speaker window works on
+  speakersFocus: null, // 'voice': the window was opened to change a voice (focus that section once)
   editTab: 'wave', // wave editor view: 'wave' | 'pitch'
   editorDirty: false, // the wave editor has unsaved changes
   editorSaving: false, // … and is uploading them (another sample can't be opened meanwhile)

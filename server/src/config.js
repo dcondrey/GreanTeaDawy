@@ -58,6 +58,14 @@ export function loadConfig(env = process.env) {
     // speaker analysis (optional sherpa-onnx models): threads per native session (0 = automatic) and analyses at once (0 = automatic)
     speechThreads: envInt(env.SPEECH_THREADS, 0, 0, 64),
     speechJobs: envInt(env.SPEECH_JOBS, 0, 0, 8),
+    // the GPU worker for heavy models (docs/gpu-worker.md): "runpod" (RUNPOD_ENDPOINT_ID + RUNPOD_API_KEY) or "local"
+    // (GPU_WORKER_URL: the worker container on this computer); unset = none
+    gpuWorker: /^(runpod|local)$/i.test(env.GPU_WORKER || '') ? env.GPU_WORKER.toLowerCase() : '',
+    gpuWorkerUrl: env.GPU_WORKER_URL || 'http://127.0.0.1:8000',
+    runpodEndpointId: env.RUNPOD_ENDPOINT_ID || '',
+    runpodApiKey: env.RUNPOD_API_KEY || '',
+    // per job; the container on this computer often has no GPU (a voice part then takes many minutes) and bills nothing
+    gpuTimeoutSec: envInt(env.GPU_TIMEOUT_SEC, /^local$/i.test(env.GPU_WORKER || '') ? 3600 : 600, 10, 24 * 3600),
     // users may install plugins (admins can still switch it off in Settings → Server); "false" disables them entirely
     pluginsEnabled: !/^(false|0|off|no)$/i.test(env.PLUGINS_ENABLED || 'true')
   };

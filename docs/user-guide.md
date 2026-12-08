@@ -353,3 +353,24 @@ Models are optional downloads (about 130 MB in total): an admin installs them fr
 `npm run speech:models` (`-- --all` adds the vocal model). Licences: pyannote segmentation and Spleeter MIT,
 WeSpeaker and the aligner CC-BY-4.0. `SPEECH_THREADS` (threads per analysis, default min(4, cores-1)) and
 `SPEECH_JOBS` (parallel analyses) are in [deployment](deployment.md).
+
+## Change a voice
+
+Samples → ⋯ → **Change voice…** (WAV samples; it runs on a [GPU worker](gpu-worker.md), which an admin sets up).
+
+- **From / To**: the passage, as `72.5` or `1:12.5`; leave them empty for the whole recording (up to 10 minutes).
+- **In the voice of**: another WAV sample where that person sings or talks alone. A few seconds are enough; up to 15 s
+  of it is used, quiet parts skipped. When they share a recording with others, *Separate speakers* first.
+- **Pitch** moves the melody by semitones (-12 when a low voice takes over a high part). **Quality** trades speed for
+  detail.
+- The result is a new sample next to the original, exactly as long as the passage: pauses stay silent and the level
+  follows the original. **Add to the song** puts it on a free track under the original's clip (or from the start of
+  the song when the original isn't in it); mute the original there.
+- While it converts, the window shows which part it is on; **Stop** ends it. Closing the window doesn't: the new
+  sample still appears in the library when it is done.
+
+It is Seed-VC, zero-shot: nothing is trained on the new voice. Words, melody, timing and breaths come from the
+original; the timbre moves toward the new voice, how far depends on the two voices (a longer, clean voice sample helps).
+Large pitch shifts may not fully hold (an octave up on a voice singing around 450 Hz did not).
+A worker without a GPU (Docker on this computer) works, slowly: see
+[how long it takes](gpu-worker.md#voice-convert).

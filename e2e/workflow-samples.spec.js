@@ -373,6 +373,36 @@ test('speakers: opens from a sample, explains the missing models and offers the 
   await expect(claude.call('diarize_sample', { sampleId: sample.id, script: '0:10 Ana: a\n0:05 Ben: b' })).rejects.toThrow(/backwards/);
 });
 
+test('change a voice: a passage comes back as a new sample as long as the passage, and lands in the song where it was sung', async () => {
+  await upload('Ana sings', makeWav({ seconds: 2 }));
+  await upload('Ben sings', makeWav({ seconds: 2, freq: 330 }));
+  const ana = await sampleByName('Ana sings');
+  const ben = await sampleByName('Ben sings');
+  await row('Ana sings').getByRole('button', { name: 'More actions for Ana sings' }).click();
+  await menuItem(page, 'Change voice…');
+  const voice = page.locator('[data-window="speakers"]').getByRole('region', { name: 'Change a voice' });
+  // exact: the voice picker's label also holds every sample name ("e2e-tone" contains "to")
+  const from = voice.getByLabel('From', { exact: true });
+  const to = voice.getByLabel('To', { exact: true });
+  await expect(from).toBeFocused();
+  await from.fill('0.5');
+  await to.fill('soon'); // not a time: said so, nothing sent
+  await voice.getByLabel('In the voice of').selectOption(ben.id);
+  await voice.getByRole('button', { name: 'Convert' }).click();
+  await expect(voice.getByRole('alert')).toContainText('Times look like');
+  await to.fill('1.5');
+  await voice.getByRole('button', { name: 'Convert' }).click();
+  await expect(voice.locator('.rec-take')).toContainText('Ana sings (as Ben sings)');
+  const made = await sampleByName('Ana sings (as Ben sings)');
+  expect(made.duration).toBeCloseTo(1, 2);
+  await voice.getByRole('button', { name: 'Add to the song' }).click();
+  const clip = await state((s, id) => s.project.playlist.clips.find((c) => c.refId === id), made.id);
+  const bpm = await state((s) => s.project.bpm);
+  expect(clip.start).toBe(Math.round(0.5 * (bpm / 60) * 96)); // not in the song: from the song's start, 0.5 s in
+  await page.locator('[data-window="speakers"] .wbtn.close').click();
+  await expect(claude.call('convert_voice', { sampleId: ana.id, voiceSampleId: ben.id, start: 3 })).rejects.toThrow(/past the end/);
+});
+
 test('no uncaught errors in the browser', async () => {
   expect(errors.filter((e) => !/favicon|Failed to load resource/.test(e))).toEqual([]);
 });

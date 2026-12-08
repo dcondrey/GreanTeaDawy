@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { projectToMidi } from '@greanteadawy/core';
 import { describeSample } from './samples.js';
 import { httpError } from './errors.js';
@@ -12,6 +13,7 @@ import { writeFileAtomic } from './fsutil.js';
 import { createFfmpeg, EXPORT_EXTENSIONS } from './ffmpeg.js';
 import { createSpeech } from './speech/index.js';
 import { analyzeSampleSpeakers } from './speakerSplit.js';
+import { convertSampleVoice } from './voiceConvert.js';
 
 export function safeFileName(s) {
   return String(s).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'project';
@@ -53,7 +55,7 @@ export async function activeProjectId(store, users, user) {
   return list[0]?.id || null;
 }
 
-export function createLocalBackend({ store, samples, users, hub = null, user, publicUrl = null, ffmpeg = defaultFfmpeg(), speech = defaultSpeech(store.dataDir), plugins = null, pluginsAllowed = () => true }) {
+export function createLocalBackend({ store, samples, users, hub = null, user, publicUrl = null, ffmpeg = defaultFfmpeg(), speech = defaultSpeech(store.dataDir), plugins = null, pluginsAllowed = () => true, gpu = null }) {
   if (!user) throw new Error('createLocalBackend needs a user');
   const uidOf = user.id;
   const live = !!hub;
@@ -92,9 +94,12 @@ export function createLocalBackend({ store, samples, users, hub = null, user, pu
     createSampleFolder: (name) => samples.addFolder(uidOf, name),
     renameSampleFolder: (id, name) => samples.renameFolder(id, uidOf, name),
     deleteSampleFolder: (id) => samples.removeFolder(id, uidOf),
-    speechStatus: () => speech.status(),
+    /** Speech models, plus whether voice conversion can run (`gpu.mode`: 'local' | 'runpod'; null = no GPU worker). */
+    speechStatus: async () => ({ ...(await speech.status()), gpu: gpu ? { mode: gpu.mode } : null }),
     /** Who speaks when in a WAV sample; with `isolate`, one new sample per speaker (see speakerSplit.js). */
     analyzeSpeakers: (sampleId, body) => analyzeSampleSpeakers({ samples, speech, userId: uidOf, sampleId, body }),
+    /** A passage of a WAV sample in the voice of another, saved as a new sample (see voiceConvert.js). */
+    convertVoice: (sampleId, body, { signal, onProgress } = {}) => convertSampleVoice({ samples, gpu, userId: uidOf, sampleId, body, signal, onProgress }),
     transport: async (id, cmd) => (hub ? hub.transport(uidOf, id, cmd) : 0),
     openProject: async (id) => (hub ? hub.openProject(uidOf, id) : 0),
     status: async () => ({
@@ -187,6 +192,32 @@ export function createRemoteBackend(baseUrl, { token = '' } = {}) {
     sampleUsage: (ids) => call('POST', '/api/samples/usage', { ids }),
     speechStatus: () => call('GET', '/api/speech'),
     analyzeSpeakers: (sampleId, body) => call('POST', `/api/samples/${encodeURIComponent(sampleId)}/speakers`, body, { timeoutMs: 3600000 }),
+    // the server runs it as a job (minutes on a worker without a GPU): poll it, and stop it if the caller stops
+    convertVoice: async (sampleId, body, { signal, onProgress } = {}) => {
+      let job = await call('POST', `/api/samples/${e(sampleId)}/voice`, body);
+      let heard = '';
+      let misses = 0;
+      try {
+        while (job.state === 'running') {
+          await sleep(2000, undefined, { signal });
+          try {
+            job = await call('GET', `/api/voice-jobs/${e(job.id)}`);
+            misses = 0;
+          } catch (err) {
+            if (err.status === 404 || ++misses > 5) throw err;
+            continue; // a dropped poll: the job itself is still fine
+          }
+          const p = job.progress;
+          if (p && `${p.progress}/${p.total}` !== heard) { heard = `${p.progress}/${p.total}`; onProgress?.(p); }
+        }
+      } catch (err) {
+        if (!signal?.aborted) throw err;
+        await call('DELETE', `/api/voice-jobs/${e(job.id)}`).catch(() => {});
+        throw new Error('The voice conversion was stopped');
+      }
+      if (job.state === 'done') return job.result;
+      throw httpError(job.error?.status || 500, job.error?.message || `The voice conversion ${job.state}`);
+    },
     listSampleFolders: () => call('GET', '/api/samples/folders'),
     createSampleFolder: (name) => call('POST', '/api/samples/folders', { name }),
     renameSampleFolder: (id, name) => call('PATCH', `/api/samples/folders/${e(id)}`, { name }),

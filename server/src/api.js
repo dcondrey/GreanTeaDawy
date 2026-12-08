@@ -13,6 +13,7 @@ export const JOB_KINDS = ['render', 'analyze-sample', 'sound', 'export-stems', '
 import { VERSION } from './mcp/tools.js';
 import { describeSample } from './samples.js';
 import { httpError, wrap } from './errors.js';
+import { createVoiceJobs } from './voiceConvert.js';
 import { workletModule } from './plugins.js';
 
 /** Routes that may carry big JSON bodies (project edits and imports); parsed after authentication. */
@@ -21,7 +22,7 @@ export function isLargeBodyRoute(req) {
 }
 const largeJson = express.json({ limit: '20mb' });
 
-export function createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg = defaultFfmpeg(), speech = defaultSpeech(store.dataDir), plugins = null }) {
+export function createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg = defaultFfmpeg(), speech = defaultSpeech(store.dataDir), plugins = null, gpu = null }) {
   const r = express.Router();
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
   // rendered mixdowns can be large: stream them to a temp file in the user's exports folder instead of memory
@@ -37,7 +38,8 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     limits: { fileSize: 4095 * 1024 * 1024, files: 1, fieldSize: 2 * 1024 * 1024 }
   });
   const pluginsAllowed = () => !!plugins && config.pluginsEnabled !== false && users.settings.allowPlugins !== false;
-  const backendFor = (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, speech, plugins, pluginsAllowed });
+  const backendFor = (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, speech, plugins, pluginsAllowed, gpu });
+  const voiceJobs = createVoiceJobs({ samples, gpu });
   const pluginUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
 
   r.get('/health', (req, res) => res.json({ ok: true }));
@@ -405,6 +407,10 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     res.json(await speech.status());
   }));
   r.post('/samples/:id/speakers', largeJson, wrap(async (req, res) => res.json(await backendFor(req.user).analyzeSpeakers(req.params.id, req.body || {}))));
+  // a passage in another voice (GPU worker): checked, then run on as a job the client polls (it can take many minutes)
+  r.post('/samples/:id/voice', wrap(async (req, res) => res.status(202).json(voiceJobs.start(req.user.id, req.params.id, req.body || {}))));
+  r.get('/voice-jobs/:id', wrap(async (req, res) => res.json(voiceJobs.get(req.params.id, req.user.id))));
+  r.delete('/voice-jobs/:id', wrap(async (req, res) => res.json(voiceJobs.cancel(req.params.id, req.user.id))));
   // new audio for an existing sample (the wave editor's "Replace original"): every project using it hears the change
   // the sample must be the caller's before a (possibly large) upload is read
   const ownSample = (req, res, next) => { try { samples.get(req.params.id, req.user.id); next(); } catch (e) { next(e); } };
