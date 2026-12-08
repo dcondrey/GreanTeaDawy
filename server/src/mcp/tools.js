@@ -11,6 +11,7 @@ import { registerNoteTools } from './tools/notes.js';
 import { registerArrangeTools } from './tools/arrange.js';
 import { registerMixTools } from './tools/mix.js';
 import { registerSampleTools } from './tools/samples.js';
+import { registerSpeakerTools } from './tools/speakers.js';
 import { registerProductionTools } from './tools/production.js';
 import { registerExportTools } from './tools/export.js';
 import { registerSpatialTools } from './tools/spatial.js';
@@ -57,6 +58,7 @@ export function createMcpServer(backend) {
   registerArrangeTools(ctx);
   registerMixTools(ctx);
   registerSampleTools(ctx);
+  registerSpeakerTools(ctx);
   registerProductionTools(ctx);
   registerExportTools(ctx);
   registerSpatialTools(ctx);

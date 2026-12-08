@@ -60,7 +60,7 @@ Use the URL form `https://your-server/mcp?token=gtd_…`. Treat that URL like a 
 
 ## What Claude can do
 
-79 tools in nine groups — see the full [MCP reference](MCP.md):
+83 tools in ten groups — see the full [MCP reference](MCP.md):
 
 - **Projects**: status, list/create/open/duplicate/delete projects, get the song as a readable summary, update tempo,
   key, scale, swing, time signature, versions (save/list/restore), undo.
@@ -86,6 +86,9 @@ Use the URL form `https://your-server/mcp?token=gtd_…`. Treat that URL like a 
   folders (`sample_folders`, `move_samples`), delete (with what goes silent), **edit** (`edit_sample`: trim, fades, gain,
   normalise, reverse, speed, time stretch, pitch shift and **pitch correction**, saved as a new sample or over the
   original), use as sampler channels or audio clips (with gain, fades and repitch-to-tempo).
+- **Speech and voices**: `speech_status`, `diarize_sample` (who speaks when; a pasted script or marked turns name them),
+  `isolate_speakers` (one full-length WAV per speaker), **convert_voice** (a passage sung or spoken in another person's
+  voice, from a few seconds of them; needs the [GPU worker](gpu-worker.md)).
 
 Ready-made **prompts**: `make_beat` (genre, mood, bpm, reference), `mix_review` (target), `use_my_samples` (idea)
 and `spatial_mix`.

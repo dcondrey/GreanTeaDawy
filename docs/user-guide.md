@@ -384,3 +384,42 @@ The same list is in the studio under ◆ → Help.
 | Pitch correction: drag a note (Alt/Shift = fine), ↑ ↓, 0, B, [ ], Esc | Move it, nudge it, back to the scale, bypass, previous / next note, deselect |
 | Knobs & faders | Drag up/down (Shift = fine), wheel, double-click to reset; Tab to focus, then arrow keys, Home/End, Delete |
 | Menus | Arrow keys to move, → to open a submenu, ← to close it, Enter to choose, Esc to close |
+
+## Separate speakers
+
+Samples → ⋯ → **Separate speakers…** (WAV samples only; save other formats as WAV in the wave editor).
+
+- **Nothing but audio**: *Find speakers* clusters the voices ("Speaker 1…"). Set *Speakers* when you know the count.
+- **A script or lyrics**: paste lines like `[Ana] Welcome.` (also `Ana:` and `<v Ana>`). Without times the words are
+  aligned to the recording (English). With times (`0:12.5`, `[0:12.5]`, `0:12 --> 0:15`, SRT, VTT, LRC) they are used
+  and snapped to the nearest pause. A speaker change can be marked alone on a line: `1:12.5 [Ben]`.
+- **Separate into tracks** saves one full-length WAV per speaker (same timeline, fades at the cuts; at most 32, those
+  who talk most) in a folder *Speakers · name*, and *Add all to the song* puts them on tracks. Overlapping speech is
+  kept in every speaker or silenced (your choice); it cannot be pulled apart.
+- **Remove music first** isolates the vocals (Spleeter) before analysis, for songs.
+
+Models are optional downloads (about 130 MB in total): an admin installs them from the window, or run
+`npm run speech:models` (`-- --all` adds the vocal model). Licences: pyannote segmentation and Spleeter MIT,
+WeSpeaker and the aligner CC-BY-4.0. `SPEECH_THREADS` (threads per analysis, default min(4, cores-1)) and
+`SPEECH_JOBS` (parallel analyses) are in [deployment](deployment.md).
+
+## Change a voice
+
+Samples → ⋯ → **Change voice…** (WAV samples; it runs on a [GPU worker](gpu-worker.md), which an admin sets up).
+
+- **From / To**: the passage, as `72.5` or `1:12.5`; leave them empty for the whole recording (up to 10 minutes).
+- **In the voice of**: another WAV sample where that person sings or talks alone. A few seconds are enough; up to 15 s
+  of it is used, quiet parts skipped. When they share a recording with others, *Separate speakers* first.
+- **Pitch** moves the melody by semitones (-12 when a low voice takes over a high part). **Quality** trades speed for
+  detail.
+- The result is a new sample next to the original, exactly as long as the passage: pauses stay silent and the level
+  follows the original. **Add to the song** puts it on a free track under the original's clip (or from the start of
+  the song when the original isn't in it); mute the original there.
+- While it converts, the window shows which part it is on; **Stop** ends it. Closing the window doesn't: the new
+  sample still appears in the library when it is done.
+
+It is Seed-VC, zero-shot: nothing is trained on the new voice. Words, melody, timing and breaths come from the
+original; the timbre moves toward the new voice, how far depends on the two voices (a longer, clean voice sample helps).
+Large pitch shifts may not fully hold (an octave up on a voice singing around 450 Hz did not).
+A worker without a GPU (Docker on this computer) works, slowly: see
+[how long it takes](gpu-worker.md#voice-convert).

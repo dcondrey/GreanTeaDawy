@@ -19,6 +19,10 @@ All settings are environment variables (or a `.env` file in the repository root 
 | `FFMPEG_PATH` | `ffmpeg` on the `PATH` | ffmpeg for MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF exports; `off` disables (WAV always works) |
 | `FFMPEG_TIMEOUT_SEC` | `300` | a conversion that takes longer is killed |
 | `FFMPEG_MAX_JOBS` | `2` | conversions at the same time (others queue) |
+| `GPU_WORKER` | — | `runpod` or `local`: where heavy models run ([gpu-worker.md](gpu-worker.md)); unset = no GPU worker |
+| `GPU_WORKER_URL` | `http://127.0.0.1:8000` | the worker container's address when `GPU_WORKER=local` |
+| `RUNPOD_ENDPOINT_ID`, `RUNPOD_API_KEY` | — | the RunPod Serverless endpoint and an API key for it when `GPU_WORKER=runpod` |
+| `GPU_TIMEOUT_SEC` | `600` (`3600` with `GPU_WORKER=local`) | a GPU job still queued or running after this is cancelled |
 | `PLUGINS_ENABLED` | `true` | allow users to install their own plugins ([plugins.md](plugins.md)); admins can also switch them off in Settings → Server |
 | `CLIENT_DIST` | `client/dist` | built web UI to serve |
 | `GREANTEADAWY_URL` | `http://127.0.0.1:3001` | stdio MCP bridge / Vite dev proxy target |
@@ -120,3 +124,8 @@ Restore by extracting into `DATA_DIR` while the server is stopped.
 
 Pull the new version, `npm ci && npm run build`, restart. Projects are normalised on load, so older project files keep
 working.
+
+## Speech analysis
+
+`SPEECH_THREADS` (0 = automatic) and `SPEECH_JOBS` (0 = automatic) size the speaker-analysis worker pool; models live in
+`<DATA_DIR>/models`. The native engine (`sherpa-onnx-node`) has no musl build, so the Docker image is Debian-based.

@@ -21,6 +21,8 @@ import { isLargeBodyRoute } from './api.js';
 import { runningServer, writeLock } from './lockfile.js';
 import { createLocalBackend } from './backend.js';
 import { createFfmpeg } from './ffmpeg.js';
+import { createSpeech } from './speech/index.js';
+import { createGpuClient } from './gpu.js';
 import { PluginStore } from './plugins.js';
 import { sandboxRoutes } from './sandbox.js';
 
@@ -69,6 +71,17 @@ export async function createServer(config = loadConfig()) {
   const samples = await new SampleLibrary(config.dataDir).init();
   const hub = new Hub({ store, samples, users, sessions });
   const ffmpeg = createFfmpeg({ path: config.ffmpegPath, timeoutSec: config.ffmpegTimeoutSec, maxJobs: config.ffmpegMaxJobs });
+  const speech = createSpeech({ dataDir: config.dataDir, threads: config.speechThreads, jobs: config.speechJobs });
+  let gpu = null;
+  try {
+    gpu = createGpuClient({
+      mode: config.gpuWorker, url: config.gpuWorkerUrl, endpointId: config.runpodEndpointId, apiKey: config.runpodApiKey,
+      timeoutMs: config.gpuTimeoutSec * 1000
+    });
+  } catch (e) {
+    // the GPU worker is optional: a studio with a half-configured one still starts, and says why it has none
+    console.warn(`  GPU worker off: ${e.message} (docs/gpu-worker.md)`);
+  }
   const plugins = await new PluginStore(config.dataDir).init();
   const publicUrl = config.publicUrl || `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`;
   // First run: setting up from anywhere but this computer needs a code from the log, so a freshly deployed (or
@@ -135,7 +148,7 @@ export async function createServer(config = loadConfig()) {
     return defaultJson(req, res, next);
   });
   api.use(createAuthRouter({ users, sessions, auth, store, samples, hub, onUserCreated, setupCode, isLocal, plugins }));
-  api.use(createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg, plugins }));
+  api.use(createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg, speech, plugins, gpu }));
   apiErrorHandlers(api);
   app.use('/api', api);
 
@@ -144,7 +157,7 @@ export async function createServer(config = loadConfig()) {
     auth,
     legacyToken: config.mcpToken,
     isLocal,
-    backendFor: (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, plugins, pluginsAllowed: () => config.pluginsEnabled && users.settings.allowPlugins !== false })
+    backendFor: (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, speech, plugins, gpu, pluginsAllowed: () => config.pluginsEnabled && users.settings.allowPlugins !== false })
   }));
   sandboxRoutes(app);
 
@@ -165,14 +178,14 @@ export async function createServer(config = loadConfig()) {
 
   const server = http.createServer(app);
   hub.attach(server, { allowedHosts: config.allowedHosts, originOk, identify: auth.identify });
-  return { app, server, store, samples, users, sessions, hub, auth, config, setupCode, ffmpeg, plugins };
+  return { app, server, store, samples, users, sessions, hub, auth, config, setupCode, ffmpeg, speech, gpu, plugins };
 }
 
 async function main() {
   loadDotEnv();
   process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
   const ctx = await createServer();
-  const { server, config, store, sessions, users, setupCode } = ctx;
+  const { server, config, store, sessions, users, setupCode, gpu } = ctx;
   const running = await runningServer(config.dataDir);
   if (running) {
     console.error(`Another GreanTeaDawy server (pid ${running.pid}, port ${running.port}) is using ${config.dataDir}. Stop it or use another DATA_DIR.`);
@@ -185,6 +198,7 @@ async function main() {
     console.log(`\n  GreanTeaDawy  ${url}`);
     console.log(`  MCP (Streamable HTTP): ${url}/mcp  (${users.settings.mcpWithoutToken ? 'token optional' : 'API token required'})`);
     console.log(`  Data: ${config.dataDir}`);
+    if (gpu) console.log(`  GPU worker: ${gpu.describe()}`);
     if (!users.count()) {
       console.log('  First run: open the studio to create the admin account.');
       console.log(`  Setup code (needed when setting up from another computer or through a proxy): ${setupCode}`);

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — track envelopes, fade shapes, crossfades and comping
+## Unreleased
+
+### Track envelopes, fade shapes, crossfades and comping
 
 - **Volume and pan envelopes on playlist tracks**, edited the Soundtrack Pro way: a triangle in each track header opens
   envelope rows under the track (or **Envelopes** for all). Click the line or double-click to add points, drag them
@@ -40,6 +42,35 @@
   selection, **F** crossfades across exactly it and **Alt+Z** trims the audio clips and sections to it.
 - Fixed: the studio no longer jumps 30 px down and back up while Claude edits. The toolbar's "Claude is editing…" text
   wrapped it onto a second row on screens around 1440 px wide; the indicator now only pulses (the text is its tooltip).
+### GPU worker and voice conversion
+
+- **A GPU worker for heavy models** ([docs/gpu-worker.md](docs/gpu-worker.md)): a container (`workers/gpu/`, a RunPod
+  Serverless handler) that the server sends JSON jobs to, on a RunPod Serverless endpoint (`GPU_WORKER=runpod`,
+  `RUNPOD_ENDPOINT_ID`, `RUNPOD_API_KEY`) or on this computer with Docker (`GPU_WORKER=local`). Jobs are sent once and
+  polled, cancelled past `GPU_TIMEOUT_SEC`, and refused over RunPod's 10 MB limit; the worker never connects back.
+  Jobs: `echo`, `gain` (a WAV round trip) and `voice-convert`.
+- **Change a voice** (Samples → ⋯ → *Change voice…*, MCP `convert_voice`): a passage of a WAV sung or spoken in the
+  voice of another sample, from a few seconds of that person alone (zero-shot, Seed-VC's 44.1 kHz singing model). The
+  melody and timing stay (*Pitch* moves it by semitones; `autoPitch` moves it into the new voice's register); pauses
+  stay silent, and the result is exactly as long and as loud as the passage, saved next to the source; *Add to the
+  song* lines it up with the original. Up to 10 minutes at a time, sent to the worker in parts of at most 30 s cut in
+  the breaths.
+  It runs on the server as a job: the window shows its progress and can stop it, and closing the window doesn't.
+- The worker image now holds Seed-VC and its weights (pinned revisions, SHA-256-checked) and runs offline. Seed-VC is
+  GPL-3.0, so the worker image as a whole is GPL-3.0; the studio stays MIT (`workers/gpu/seedvc.py`, the part that
+  drives Seed-VC, is GPL-3.0-or-later).
+
+### Speaker separation
+
+- **Separate speakers** (Samples → ⋯ → *Separate speakers…*, MCP `speech_status` / `diarize_sample` / `isolate_speakers`):
+  who speaks when (pyannote segmentation + WeSpeaker embeddings), a pasted script or lyrics aligned to the audio
+  (English forced alignment) or used with its own times, speaker-change marks (`1:12.5 [Ben]`), SRT/VTT/LRC input, and
+  one full-length WAV per speaker (up to 32) with fades at the cuts. Optional vocal separation (Spleeter) for songs.
+- Models are optional downloads (`npm run speech:models`, or the admin in the window) into `<DATA_DIR>/models`, checked
+  against pinned SHA-256. Needs `sherpa-onnx-node` (optional dependency; glibc, macOS, Windows). `SPEECH_THREADS`,
+  `SPEECH_JOBS` tune the worker pool.
+- Docker image now uses Debian (glibc) instead of Alpine for the native speech engine.
+- ADM import follows the BS.2127 polar-to-Cartesian mapping (checked against EBU `ear`).
 
 ## 0.7.1 — ten new genre templates
 

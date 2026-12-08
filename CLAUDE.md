@@ -1,7 +1,7 @@
 # GreanTeaDawy — notes for Claude
 
 GreanTeaDawy is a pattern-based browser DAW (channel rack, step sequencer, piano roll, playlist,
-mixer, automation) with an MCP server so Claude can produce music in it. Node.js ≥ 20.19 backend, React +
+mixer, automation) with an MCP server so Claude can produce music in it. Node.js ≥ 22 backend, React +
 Web Audio frontend, plain ESM JavaScript (no TypeScript), MIT licensed.
 
 ## Layout
@@ -31,12 +31,20 @@ server/src/
   index.js            createServer(): express app, security headers, auth, /api, /mcp, static client, WebSocket hub
   auth/               users.js (scrypt, API tokens gtd_…), sessions.js (cookie gtd_session), http.js, routes.js
   store.js            per-user JSON project store, per-project lock, undo stack for MCP edits, versions
+  speech/             optional speaker analysis: models.js (pinned downloads), pipeline.js, worker.js (writes isolated tracks
+                      to <DATA_DIR>/tmp/speech, one in memory at a time), index.js (worker pool);
+                      core: transcript.js (script parsing), diarize.js
+  speakerSplit.js     speaker analysis of a library sample (the REST endpoint/MCP glue; isolated speakers → new samples)
   samples.js          per-user sample library + folders (folders.json), usage scan, replace (rev), WAV analysis in a worker
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)
+  gpu.js              optional GPU worker client (RunPod Serverless /run + /status, or the local container's /runsync)
+  voiceConvert.js     convert_voice: a WAV range in another sample's voice (options, range reads, GPU parts in order);
+                      voice-worker.js (worker thread) + voiceAudio.js: voiced regions, ≤30 s jobs cut in breaths,
+                      the reference, cross-faded re-assembly at the source's loudness
   plugins.js zip.js sandbox.js   user plugins: store + worklet harness, hardened zip reader, generator sandbox page
-  mcp/                tools.js (server factory), tools/*.js (79 tools; production.js = groove/fills/transitions,
+  mcp/                tools.js (server factory), tools/*.js (83 tools; production.js = groove/fills/transitions,
                       export.js, spatial.js, plugins.js), guide.js (what Claude reads: notation + mixing-by-numbers),
                       prompts.js, http.js, stdio.js
 client/src/
@@ -55,6 +63,9 @@ client/src/
                       Recorder.jsx
                       … one file per window (Playlist, ChannelRack, PianoRoll, Mixer, …) + ui/ primitives
 client/public/        recorder-worklet.js (served as /recorder-worklet.js: CSP script-src 'self' allows addModule)
+workers/gpu/          the GPU worker container: handler.py (RunPod handler, JSON jobs, MIT), seedvc.py (voice-convert,
+                      GPL-3.0 like Seed-VC: the image is GPL-3.0 as a whole), fetch_models.py (pinned, hashed weights),
+                      Dockerfile (docs/gpu-worker.md)
 e2e/                  Playwright specs (real browser + MCP client acting as Claude)
 plugins/examples/     example plugins (npm run plugin:pack -- --examples → plugins/dist/*.zip)
 skills/               music-production skills for Claude Desktop / claude.ai users (npm run skills:pack)

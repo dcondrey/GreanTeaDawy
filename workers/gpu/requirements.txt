@@ -1,0 +1,28 @@
+runpod==2.4.1
+# voice-convert (Seed-VC); PyTorch 2.4.0 comes from the base image or the Dockerfile
+numpy==1.26.4
+scipy==1.13.1
+librosa==0.10.2
+soundfile==0.12.1
+transformers==4.46.3
+huggingface-hub==0.28.1
+munch==4.0.0
+einops==0.8.0
+matplotlib==3.9.2
+pydub==0.25.1
+pyyaml==6.0.2
+tqdm==4.67.1
+# what descript-audiotools 0.7.2 / descript-audio-codec 1.0.0 import (they install with --no-deps: see the Dockerfile)
+argbind
+pyloudnorm
+importlib-resources
+julius
+ffmpy
+ipython
+rich
+pystoi
+torch-stoi
+flatten-dict
+markdown2
+randomname
+tensorboard

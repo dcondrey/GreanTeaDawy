@@ -11,7 +11,7 @@
     "client"
   ],
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "concurrently -k -n server,client -c magenta,cyan \"npm:dev -w server\" \"npm:dev -w client\"",
@@ -25,7 +25,8 @@
     "lint": "eslint .",
     "reset-password": "node server/src/cli/reset-password.js",
     "plugin:pack": "node scripts/pack-plugin.mjs",
-    "skills:pack": "node scripts/pack-skills.mjs"
+    "skills:pack": "node scripts/pack-skills.mjs",
+    "speech:models": "node scripts/setup-speech-models.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

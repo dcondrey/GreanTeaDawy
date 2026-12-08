@@ -4,11 +4,11 @@
 
 GreanTeaDawy is an open-source, self-hosted beat-making studio: channel rack and step sequencer, piano roll, playlist,
 mixer with effects, automation, sampler and audio clips, all running in the browser with a Node.js backend. Its
-built-in [MCP](https://modelcontextprotocol.io) server gives Claude 79 music-production tools, so you can say
+built-in [MCP](https://modelcontextprotocol.io) server gives Claude 83 music-production tools, so you can say
 *"make a dark trap beat at 145 BPM and mix it for streaming"* and watch every edit appear live in your studio.
 
 [![MIT licence](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-![Node 20.19+](https://img.shields.io/badge/node-%E2%89%A520.19-339933)
+![Node 22+](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![React 19](https://img.shields.io/badge/react-19-61dafb)
 ![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-orange)
 
@@ -50,6 +50,11 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 79 music-pro
 - **Spatial (Dolby Atmos-style) mixing** — make inserts 3D objects in a room (x/y/height, LFE send), move them with
   automation, monitor **binaurally** on headphones, and export binaural, **5.1 / 7.1 / 7.1.4** WAVs, object stems with
   position data or an experimental **ADM BWF** ([docs/spatial.md](docs/spatial.md)).
+- **Speaker separation** — find who speaks when, align a pasted script or mark speaker changes, and save each speaker
+  as its own WAV (optional models, see [user guide](docs/user-guide.md#separate-speakers)).
+- **Change a voice** — a sung or spoken passage in another person's voice, from a few seconds of them (Seed-VC on an
+  optional [GPU worker](docs/gpu-worker.md): RunPod Serverless or Docker on this computer; see
+  [user guide](docs/user-guide.md#change-a-voice)).
 - **Export formats** — WAV (16/24-bit), and with ffmpeg on the server MP3, AAC, Ogg Vorbis, Opus, FLAC, Apple
   Lossless, AIFF (Settings → Audio export shows what's available).
 - **Plugins** — add your own **instruments** (DSP code or multisampled), **effects** and **note generators** as `.zip`
@@ -76,7 +81,7 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 79 music-pro
 **Claude integration (MCP)**
 
 - **Streamable HTTP** (`/mcp`) and **stdio** (for Claude Desktop) transports.
-- 79 tools: projects, sounds, drums, chords (symbols or roman numerals, jazz/neo-soul voicings), basslines (degree
+- 83 tools: projects, sounds, drums, chords (symbols or roman numerals, jazz/neo-soul voicings), basslines (degree
   lines with 808 slides), melodies, rolls, transforms, arrangement with markers, comping takes onto a master track,
   automation, mixer and effects, samples, versions, undo, play/stop, MIDI and stem export.
 - **Production tools** — `apply_groove` (boom bap, Dilla, lo-fi, trap, drill, house, afrobeats feels), `add_fill`
@@ -117,7 +122,7 @@ built-in [MCP](https://modelcontextprotocol.io) server gives Claude 79 music-pro
 
 ## Quick start
 
-Requirements: **Node.js 20.19+** (22 LTS recommended) and a modern browser.
+Requirements: **Node.js 22+** (24 LTS recommended) and a modern browser.
 
 ```bash
 git clone <repo-url> greanteadawy && cd greanteadawy

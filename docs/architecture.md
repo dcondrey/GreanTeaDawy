@@ -14,7 +14,7 @@
                                                 └──────────────┬────────────────┘
                                                                ▼
                                      DATA_DIR: projects/*.json, versions/, samples/, exports/<user>/,
-                                               plugins/<user>/, users.json, sessions.json
+                                               plugins/<user>/, models/, tmp/speech/, users.json, sessions.json
 ```
 
 ## Packages
