@@ -657,7 +657,9 @@ export class AudioEngine {
     const span = windowSpan(w, from, end);
     // a window starting where playback (or a loop pass) starts has no predecessor playing: it needs its ramp in
     const cold = w.start <= (this.segmentStart ?? -Infinity);
-    if (span) this.playAudioClip(w.clip, time, span.into, span.until, w.section && { section: w.section, at: span.sectionAt }, cold);
+    // a loop end or stop at (or before) the window's end cuts it there: no join out
+    const cut = end <= w.start + (w.until - w.into);
+    if (span) this.playAudioClip(w.clip, time, span.into, span.until, w.section && { section: w.section, at: span.sectionAt }, cold, cut);
   }
 
   /**
@@ -665,7 +667,7 @@ export class AudioEngine {
    * section ({ section, at: the section-local tick at intoTicks }), through the master track with the section's own
    * gain and fades on top.
    */
-  playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity, via = null, cold = false) {
+  playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity, via = null, cold = false, cut = false) {
     const buf = this.samples.get(clip.refId);
     if (!buf) return;
     const ticksPerSec = (this.bpm / 60) * PPQ;
@@ -698,8 +700,7 @@ export class AudioEngine {
     // a split's join continues the source exactly: no ramp there (only where this window really plays through to it)
     const joins = !via && this.project ? clipJoins(this.project) : null;
     const joinedIn = !!joins && !cold && intoTicks === 0 && joins.prev.has(clip.id);
-    // a loop end or stop exactly at the join cuts there: keep the ramp out
-    const joinedOut = !!joins && maxTicks > clip.length && playable >= dur && joins.next.has(clip.id);
+    const joinedOut = !!joins && !cut && endTick >= clip.length && playable >= dur && joins.next.has(clip.id);
     const gain = g.gain;
     gain.setValueAtTime(joinedIn ? valueAt(time) : 0, time);
     // linear ramps through these points: exact for linear fades (piecewise linear), and a curved fade gets its samples

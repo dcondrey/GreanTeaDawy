@@ -215,6 +215,17 @@ test('a clip split into two contiguous clips renders exactly like the uncut clip
   const d = await lab('maxDiff', 'split', base, 'whole', base, n, Math.round(0.004 * sr));
   results.splitJoin = { maxDiff: d.max, atFrame: d.at };
   expect(d.max, `split join diff at +${d.at} frames`).toBeLessThanOrEqual(1e-6);
+  // playback starting exactly on the join: nothing plays before it, so the second clip must ramp in (no click)
+  const build = (p, a, T) => {
+    p.playlist.clips.push(T.clip({ ref: a.id, start: 96, length: 192, offset: 48 }));
+    p.playlist.clips.push(T.clip({ ref: a.id, start: 288, length: 192, offset: 240 }));
+  };
+  await page.evaluate(([a, o]) => window.__t.run('splitFrom', a.build, { id: a.id }, { ...o, fromTick: 288 }), [{ build: build.toString(), id: src.id }, opts]);
+  const s0 = Math.round(RS * sr);
+  const head = await lab('energy', 'splitFrom', 0, s0, s0 + 24);
+  const body = await lab('energy', 'splitFrom', 0, s0 + 480, s0 + 504);
+  results.splitJoinColdStart = { headOverBody: +(head / body).toFixed(4) };
+  expect(head / body, 'a start on the join ramps in').toBeLessThan(0.05);
 });
 
 // ---------------------------------------------------------------- 3. dB -> linear, fades, crossfade
