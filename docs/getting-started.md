@@ -6,7 +6,7 @@
 - A modern desktop browser (Chrome, Edge, Firefox or Safari). Phones work too, with a simplified tab layout.
 - Optional: [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) or Claude Desktop to make music with Claude.
 - Optional: **ffmpeg** on the server for MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF exports (`apt install ffmpeg`,
-  `brew install ffmpeg`, `winget install ffmpeg`). WAV export never needs it.
+  `brew install ffmpeg`, `winget install ffmpeg`), or run `npm run setup:ffmpeg`. WAV export never needs it.
 
 Prefer containers? `docker compose up -d --build` runs everything (ffmpeg included) — see [Docker](docker.md).
 

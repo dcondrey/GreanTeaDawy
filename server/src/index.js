@@ -203,6 +203,12 @@ async function main() {
       console.log('  First run: open the studio to create the admin account.');
       console.log(`  Setup code (needed when setting up from another computer or through a proxy): ${setupCode}`);
     }
+    ctx.ffmpeg.status().then((f) => console.log(f.available
+      ? `  ffmpeg ${f.version}: MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF export enabled`
+      : '  ffmpeg not found: only WAV export is available. Install it with: npm run setup:ffmpeg'));
+    if (!isLoopback(config.host) && !url.startsWith('https:')) {
+      console.log('  Warning: this server is reachable from other machines over plain HTTP. Put it behind HTTPS (docker compose --profile proxy, see docs/deployment.md): passwords, tokens and microphone recording need it.');
+    }
     if (!isLoopback(config.host) && !config.allowedHosts) {
       console.log('  Tip: set ALLOWED_HOSTS (and PUBLIC_URL) to the host names you serve, e.g. ALLOWED_HOSTS=studio.example.com');
     }
