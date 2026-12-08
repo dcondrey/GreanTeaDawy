@@ -44,7 +44,7 @@ server/src/
                       voice-worker.js (worker thread) + voiceAudio.js: voiced regions, ≤30 s jobs cut in breaths,
                       the reference, cross-faded re-assembly at the source's loudness
   plugins.js zip.js sandbox.js   user plugins: store + worklet harness, hardened zip reader, generator sandbox page
-  mcp/                tools.js (server factory), tools/*.js (83 tools; production.js = groove/fills/transitions,
+  mcp/                tools.js (server factory), tools/*.js (84 tools; production.js = groove/fills/transitions,
                       export.js, spatial.js, plugins.js), guide.js (what Claude reads: notation + mixing-by-numbers),
                       prompts.js, http.js, stdio.js
 client/src/

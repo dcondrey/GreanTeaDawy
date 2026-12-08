@@ -421,6 +421,13 @@ Samples → ⋯ → **Separate speakers…** (WAV samples only; save other forma
   who talk most) in a folder *Speakers · name*, and *Add all to the song* puts them on tracks. Overlapping speech is
   kept in every speaker or silenced (your choice); it cannot be pulled apart.
 - **Remove music first** isolates the vocals (Spleeter) before analysis, for songs.
+- **Vocals and accompaniment** splits a song into two samples (Spleeter 2-stem): *Place at the clip, mute the clip*
+  puts both on new tracks in time with the source clip and mutes it, as one undo step.
+
+Four different tools, four different results: *Find speakers* (diarization) says **who sings when** and gates the
+mixed recording per turn; *Vocals and accompaniment* **separates** the voice from the music; **overlapping singers
+cannot be separated** (stretches where two sing at once are marked *Overlap*); *Change a voice* changes **who it
+sounds like**. Measurements and licences: [vocal tools](vocal-tools.md).
 
 Models are optional downloads (about 130 MB in total): an admin installs them from the window, or run
 `npm run speech:models` (`-- --all` adds the vocal model). Licences: pyannote segmentation and Spleeter MIT,
@@ -437,8 +444,9 @@ Samples → ⋯ → **Change voice…** (WAV samples; it runs on a [GPU worker](
 - **Pitch** moves the melody by semitones (-12 when a low voice takes over a high part). **Quality** trades speed for
   detail.
 - The result is a new sample next to the original, exactly as long as the passage: pauses stay silent and the level
-  follows the original. **Add to the song** puts it on a free track under the original's clip (or from the start of
-  the song when the original isn't in it); mute the original there.
+  follows the original. Compare **Original** and **Converted**, then **Accept** or **Discard**. With *Replace in* a
+  clip of the song, Accept swaps the passage inside that clip with 20 ms crossfades at both edges, as one undo step;
+  without it, **Add to the song** puts the result on a free track under the original's clip.
 - While it converts, the window shows which part it is on; **Stop** ends it. Closing the window doesn't: the new
   sample still appears in the library when it is done.
 

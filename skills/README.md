@@ -30,7 +30,7 @@ matching skills itself.
 
 ## Notes
 
-- The skills assume the GreanTeaDawy MCP server (83 tools) is connected and a studio tab is open for rendering,
+- The skills assume the GreanTeaDawy MCP server (84 tools) is connected and a studio tab is open for rendering,
   playback and exports.
 - They complement the server's built-in guide (`greanteadawy://guide`), which Claude can read at any time.
 - Plugins you write with the plugin-author skill are installed by **you**, in the studio, after reviewing them —
