@@ -96,10 +96,16 @@ export function registerSpeakerTools({ tool, backend, load }) {
     let placed = '';
     let plan = null;
     if (args.clipId) {
-      const p = await load(args.projectId);
-      plan = planStemPlacement({ project: p, clipId: args.clipId, jobId: r.jobId, stems: { vocals: r.vocals.sampleId, accompaniment: r.accompaniment.sampleId } });
-      if (plan.ops.length) await backend.applyOps(p.id, plan.ops);
-      placed = `\n${plan.summary}`;
+      // the stems are saved: a placement that fails now (the song changed meanwhile) must not hide them
+      try {
+        const p = await load(args.projectId);
+        plan = planStemPlacement({ project: p, clipId: args.clipId, jobId: r.jobId, sourceId: r.source.id, stems: { vocals: r.vocals.sampleId, accompaniment: r.accompaniment.sampleId } });
+        if (plan.ops.length) await backend.applyOps(p.id, plan.ops);
+        placed = `\n${plan.summary}`;
+      } catch (e) {
+        plan = null;
+        placed = `\nPlacement failed: ${e.message} The stems are saved; place them with add_audio_clip at the source clip's position.`;
+      }
     }
     return ok(`Vocal/accompaniment separation (${r.model}) of "${r.source.name}" (${clock(r.duration)}): vocals "${r.vocals.name}" [${r.vocals.sampleId}] and accompaniment "${r.accompaniment.name}" [${r.accompaniment.sampleId}]${r.folder ? ` in the folder "${r.folder.name}"` : ''}. Both start where the source starts and are as long as it, so place them at the source's position.${placed}\nLimits: ${SEPARATION_LIMITS.join(' ')}`, { ...r, ...(plan && { placement: { ops: plan.ops.length, clipIds: plan.clipIds } }) });
   });
@@ -147,9 +153,14 @@ export function registerSpeakerTools({ tool, backend, load }) {
     if (!replace) {
       return ok(`Saved "${r.sample.name}" [${r.sample.id}]: ${clock(r.start)}–${clock(r.end)} of "${r.source.name}" in the voice of "${r.voice.name}" (${facts}). It is ${(r.end - r.start).toFixed(2)} s long and silent where the passage is: to line it up, place it where the passage begins (${r.start} s into "${r.source.name}") with add_audio_clip. Voice conversion changes the timbre only; it does not separate singers.`, r);
     }
-    project = await load(replace.projectId); // the song may have changed while the GPU worked
-    const plan = planReplacementFor(project, replace.clipId, r);
-    if (plan.ops.length) await backend.applyOps(project.id, plan.ops);
+    let plan;
+    try {
+      project = await load(replace.projectId); // the song may have changed while the GPU worked
+      plan = planReplacementFor(project, replace.clipId, r);
+      if (plan.ops.length) await backend.applyOps(project.id, plan.ops);
+    } catch (e) {
+      return ok(`Converted "${r.source.name}" ${clock(r.range.start)}–${clock(r.range.end)} [new sample ${r.sample.id}, job ${r.jobId}] (${facts}), but the replacement could not be applied: ${e.message} The converted sample is saved; place it with add_audio_clip at ${r.start} s into the source.`, r);
+    }
     return ok(`Converted "${r.source.name}" ${clock(r.range.start)}–${clock(r.range.end)} to the voice of "${r.voice.name}" [new sample ${r.sample.id}, job ${r.jobId}] (${facts}). ${plan.summary}`, { ...r, replacement: { already: plan.already, clipIds: plan.clipIds } });
   });
 }

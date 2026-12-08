@@ -1,5 +1,5 @@
 // The user's sample library: metadata (bitrate, sample rate...), analysis and placement.
-import { PPQ, STEP, ticksPerBar, uid, MAX_TRACKS, EDIT_OPS, SCALES, parsePitchClass, FADE_SHAPES, FADE_SHAPE_HINT } from '@greanteadawy/core';
+import { PPQ, STEP, ticksPerBar, uid, MAX_TRACKS, EDIT_OPS, SCALES, parsePitchClass, FADE_SHAPES, FADE_SHAPE_HINT, fineTick } from '@greanteadawy/core';
 import { z, ok, projectIdArg, annotations as A, pickTrack } from '../util.js';
 import { describeUsage, cleanName, nameKey } from '../../samples.js';
 
@@ -294,17 +294,17 @@ export function registerSampleTools({ tool, backend, load }) {
       const semis = Math.round(12 * Math.log2(rate) * 10) / 10;
       fitNote = ` Repitched ${src} → ${p.bpm} BPM (speed ×${rate}, ${semis > 0 ? '+' : ''}${semis} semitones).`;
     }
-    const length = bars ? Math.round(bars * bar) : sample.duration ? Math.max(1, Math.round((sample.duration / rate) * (p.bpm / 60) * PPQ)) : bar;
+    const length = bars ? fineTick(bars * bar) : sample.duration ? Math.max(1, fineTick((sample.duration / rate) * (p.bpm / 60) * PPQ)) : bar;
     const audio = {
       ...(gainDb !== undefined && { gain: Math.pow(10, gainDb / 20) }),
-      ...(fadeInSteps !== undefined && { fadeIn: Math.round(fadeInSteps * STEP) }),
-      ...(fadeOutSteps !== undefined && { fadeOut: Math.round(fadeOutSteps * STEP) }),
+      ...(fadeInSteps !== undefined && { fadeIn: fineTick(fadeInSteps * STEP) }),
+      ...(fadeOutSteps !== undefined && { fadeOut: fineTick(fadeOutSteps * STEP) }),
       ...(fadeInShape && { fadeInShape }),
       ...(fadeOutShape && { fadeOutShape }),
       ...(rate !== 1 && { rate })
     };
     const t = track ? track - 1 : pickTrack(p, sampleId);
-    const start = Math.round((startBar - 1) * bar);
+    const start = fineTick((startBar - 1) * bar);
     const ops = [];
     if (t >= p.playlist.tracks.length) ops.push({ type: 'track/add', count: t - p.playlist.tracks.length + 1 });
     const clips = Array.from({ length: repeat }, (_, i) => ({ id: uid('clip'), kind: 'audio', refId: sample.id, track: t, start: start + i * length, length, ...audio }));

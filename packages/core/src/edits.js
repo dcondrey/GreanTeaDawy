@@ -77,7 +77,16 @@ export function rippleDelete(project, ids, { allTracks = false, envelopes = true
       if (src?.some(([x, y]) => x < c.offset + c.length && y > c.offset)) {
         throw new Error(`Ripple delete would remove audio that master-track section at tick ${c.start} plays: re-comp or remove that section first`);
       }
-      const offset = Math.max(0, quant(c, c.offset - (src ? cutBefore(src, c.offset) : 0)));
+      const shift = src ? cutBefore(src, c.offset) : 0;
+      // the take audio under the section must all move by that shift: a clip straddling a cut stays put
+      if (src && shift > 0) {
+        const si = sectionSource(project, c);
+        // a remaining clip moves by the cut before its start (one straddling a cut stays put)
+        const stuck = clips.some((x) => x.track === si && x.kind === 'audio' && !gone.has(x.id)
+          && x.start < c.offset + c.length && x.start + x.length > c.offset && cutBefore(src, x.start) !== shift);
+        if (stuck) throw new Error(`Ripple delete would change the audio master-track section at tick ${c.start} plays (a clip under it doesn't move with the cut): re-comp or remove that section first`);
+      }
+      const offset = Math.max(0, quant(c, c.offset - shift));
       const own = cuts.get(c.track);
       const start = Math.max(0, quant(c, c.start - (own ? cutBefore(own, c.start) : 0)));
       if (offset !== c.offset || start !== c.start) updates.push({ id: c.id, start, offset });

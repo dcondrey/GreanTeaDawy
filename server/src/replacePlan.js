@@ -8,7 +8,7 @@
 //
 // The original sample is never edited, and the replaced stretch is simply no longer in the playlist (undo brings it back).
 // Every new clip id derives from the job id, so applying the same job twice is detected (and does nothing).
-import { PPQ, fineTick } from '@greanteadawy/core';
+import { PPQ, fineTick, MAX_TRACKS } from '@greanteadawy/core';
 
 const CROSSFADE_SECONDS = 0.02;
 const idPart = (jobId) => String(jobId).replace(/[^\w-]/g, '').slice(0, 64);
@@ -88,7 +88,7 @@ export function planReplacement({ project, clipId, job }) {
  * clip's start, offset, length, rate, gain and fades, so the stems play exactly where the source plays, on two new tracks.
  * @returns { ops, already, clipIds, summary }
  */
-export function planStemPlacement({ project, clipId, jobId, stems }) {
+export function planStemPlacement({ project, clipId, jobId, stems, sourceId }) {
   const base = `vs-${idPart(jobId)}`;
   const ids = { vocals: `${base}-v`, accompaniment: `${base}-a` };
   const clips = project.playlist.clips;
@@ -96,7 +96,14 @@ export function planStemPlacement({ project, clipId, jobId, stems }) {
   const C = clips.find((c) => c.id === clipId);
   if (!C) fail(`Clip ${clipId} not found in the project`);
   if (C.kind !== 'audio') fail('Only audio clips can be split into stems');
+  if (sourceId && C.refId !== sourceId) fail(`Clip ${clipId} doesn't play the separated recording`);
+  // muting the source would silence master-track sections that play it (they read the source track, not the stems)
+  const srcTrack = project.playlist.tracks[C.track]?.id;
+  if (clips.some((s) => s.kind === 'section' && s.refId === srcTrack && s.offset < C.start + C.length && s.offset + s.length > C.start)) {
+    fail('A master-track section plays this clip: muting it would silence the comp. Place the stems by hand, or re-comp from the stem tracks');
+  }
   const n = project.playlist.tracks.length;
+  if (n + 2 > MAX_TRACKS) fail(`The project has ${n} tracks: placing the stems needs 2 more (max ${MAX_TRACKS})`);
   const nameOf = (kind) => `${kind === 'vocals' ? 'Vocals' : 'Accompaniment'} ${project.playlist.tracks[C.track]?.name ? `(${project.playlist.tracks[C.track].name})` : ''}`.trim();
   const copy = (kind, track) => ({
     id: ids[kind], kind: 'audio', refId: stems[kind], track, start: C.start, length: C.length, offset: C.offset, rate: C.rate, gain: C.gain,

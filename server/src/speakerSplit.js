@@ -140,6 +140,7 @@ export async function separateSampleVocals({ samples, speech, userId, sampleId, 
       };
       out[stem.kind] = { sampleId: added.id, name: added.name };
     }
+    if (!out.vocals || !out.accompaniment) throw new Error('The separation model did not return both vocals and accompaniment');
     await samples.save(userId);
     signal?.throwIfAborted();
     return {

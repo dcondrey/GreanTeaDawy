@@ -655,7 +655,9 @@ export class AudioEngine {
   /** Play a stretch of an audio clip (core `audioWindows`) from song tick `from`, stopping at song tick `end`. */
   playWindow(w, time, from, end) {
     const span = windowSpan(w, from, end);
-    if (span) this.playAudioClip(w.clip, time, span.into, span.until, w.section && { section: w.section, at: span.sectionAt });
+    // a window starting where playback (or a loop pass) starts has no predecessor playing: it needs its ramp in
+    const cold = w.start <= (this.segmentStart ?? -Infinity);
+    if (span) this.playAudioClip(w.clip, time, span.into, span.until, w.section && { section: w.section, at: span.sectionAt }, cold);
   }
 
   /**
@@ -663,7 +665,7 @@ export class AudioEngine {
    * section ({ section, at: the section-local tick at intoTicks }), through the master track with the section's own
    * gain and fades on top.
    */
-  playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity, via = null) {
+  playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity, via = null, cold = false) {
     const buf = this.samples.get(clip.refId);
     if (!buf) return;
     const ticksPerSec = (this.bpm / 60) * PPQ;
@@ -695,8 +697,9 @@ export class AudioEngine {
     const edge = Math.min(0.003, playable / 3);
     // a split's join continues the source exactly: no ramp there (only where this window really plays through to it)
     const joins = !via && this.project ? clipJoins(this.project) : null;
-    const joinedIn = !!joins && intoTicks === 0 && joins.prev.has(clip.id);
-    const joinedOut = !!joins && endTick >= clip.length && playable >= dur && joins.next.has(clip.id);
+    const joinedIn = !!joins && !cold && intoTicks === 0 && joins.prev.has(clip.id);
+    // a loop end or stop exactly at the join cuts there: keep the ramp out
+    const joinedOut = !!joins && maxTicks > clip.length && playable >= dur && joins.next.has(clip.id);
     const gain = g.gain;
     gain.setValueAtTime(joinedIn ? valueAt(time) : 0, time);
     // linear ramps through these points: exact for linear fades (piecewise linear), and a curved fade gets its samples
@@ -941,6 +944,7 @@ export class Transport {
     this.finished = false;
     if (mode === 'song') {
       const loopEnd = this.loopRange().end;
+      this.engine.segmentStart = pos;
       for (const w of audioWindowsCovering(this.project, pos)) this.engine.playWindow(w, t0, pos, loopEnd);
     }
     this.engine.forEachPump((n) => n.sync({ time: t0, tick: pos, bpm: this.engine.bpm }));
@@ -1026,6 +1030,7 @@ export class Transport {
     this.engine.forEachPump((n) => n.sync({ time, tick: startTick, bpm: this.engine.bpm }));
     if (this.mode === 'song') {
       const loopEnd = this.loopRange().end;
+      this.engine.segmentStart = startTick;
       for (const w of audioWindowsCovering(this.project, startTick)) this.engine.playWindow(w, time, startTick, loopEnd);
     }
     this.onLoop?.(time);
@@ -1161,6 +1166,7 @@ export class Transport {
     this.engine.forEachPump((n) => n.sync({ time: startTime, tick: fromTick, bpm: this.engine.bpm }));
     this.endTime = startTime + (totalTicks - fromTick) / this.anchor.rate;
     this.stopTick = totalTicks < this.loopRange().end ? totalTicks : null;
+    this.engine.segmentStart = fromTick;
     if (mode === 'song' && fromTick > 0) {
       const stop = Math.min(this.loopRange().end, this.stopTick ?? Infinity);
       for (const w of audioWindowsCovering(this.project, fromTick)) this.engine.playWindow(w, startTime, fromTick, stop);

@@ -93,6 +93,12 @@ test('ripple delete and master-track sections: they keep playing the same take a
   assert.deepEqual(heard(r), before);
   // removing audio the section plays is refused (nothing changes)
   assert.throws(() => rippleDelete(p, ['c']), /master-track section/);
+  // a clip straddling the cut stays put, so a section reading it after the cut would hear other audio: refused
+  let w = project([audio('long', 0, 50, 350), audio('short', 1, 0, 10)]);
+  w = applyOps(w, [{ type: 'clip/add', clips: [audio('cut', 0, 100, 100)] }].map((o) => ({ ...o, clips: o.clips.map((c) => ({ ...c, track: 0 })) })), { });
+  w = applyOps(w, [{ type: 'track/update', index: 2, patch: { comp: true } }]);
+  w = applyOps(w, [{ type: 'clip/add', clips: [{ id: 'sw', kind: 'section', refId: w.playlist.tracks[0].id, track: 2, start: 250, length: 40, offset: 250 }] }]);
+  assert.throws(() => rippleDelete(w, ['cut']), /doesn't move with the cut/);
   // removing the section itself is fine
   const s2 = applyOps(p, rippleDelete(p, ['sec']).ops);
   assert.equal(s2.playlist.clips.length, 3);

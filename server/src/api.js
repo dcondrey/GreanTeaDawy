@@ -439,9 +439,9 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     const { projectId, clipId } = req.body || {};
     if (typeof projectId !== 'string' || typeof clipId !== 'string') throw httpError(400, 'projectId and clipId are required');
     const project = await store.getOwned(projectId, req.user.id);
-    const { jobId, vocals, accompaniment } = job.result;
+    const { jobId, vocals, accompaniment, source } = job.result;
     try {
-      res.json(planStemPlacement({ project, clipId, jobId, stems: { vocals: vocals.sampleId, accompaniment: accompaniment.sampleId } }));
+      res.json(planStemPlacement({ project, clipId, jobId, sourceId: source?.id, stems: { vocals: vocals.sampleId, accompaniment: accompaniment.sampleId } }));
     } catch (e) {
       throw e.status ? e : httpError(400, e.message);
     }
