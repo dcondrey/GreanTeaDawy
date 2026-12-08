@@ -1,14 +1,14 @@
 // Every edit to a project - from the browser UI or from Claude via MCP - is an "op".
 // Ops are plain JSON, applied deterministically by applyOps() on both server and client.
 import { produce, isDraft, original } from 'immer';
-import { clamp, num, MIN_BPM, MAX_BPM, MAX_INSERTS, MAX_TRACKS, MAX_EFFECTS_PER_INSERT, MAX_VOLUME, STEP, COLORS, maxPatternLength } from './constants.js';
+import { clamp, num, MIN_BPM, MAX_BPM, MAX_INSERTS, MAX_TRACKS, MAX_EFFECTS_PER_INSERT, MAX_VOLUME, STEP, COLORS, maxPatternLength, fineTick } from './constants.js';
 import { uid } from './ids.js';
 import { INSTRUMENTS, makeInstrument, sanitizeParams } from './instruments.js';
 import { EFFECTS, createEffect } from './effects.js';
 import {
   createChannel, createPattern, createClip, createTrack, createMixerInsert, createAutomation, createMarker,
   normalizeProject, sanitizeNote, normalizeKey, audioClipFields, AUDIO_CLIP_KEYS, sectionClipFields, SECTION_CLIP_KEYS,
-  MAX_NUDGE_MS, MAX_MARKERS
+  MAX_NUDGE_MS, MAX_MARKERS, clipTimeRound, AUDIO_TIMEBASES
 } from './model.js';
 import { compTrackIndex, sectionSource } from './comp.js';
 import { SCALES } from './music.js';
@@ -253,7 +253,15 @@ export function applyOp(d, op) {
     case 'project/update': {
       const p = op.patch || {};
       if ('name' in p) d.name = str(p.name, 100) || d.name;
-      if ('bpm' in p) d.bpm = Math.round(num(p.bpm, d.bpm, MIN_BPM, MAX_BPM) * 100) / 100;
+      if ('audioTimebase' in p) {
+        req(AUDIO_TIMEBASES.includes(p.audioTimebase), `audioTimebase must be one of ${AUDIO_TIMEBASES.join(', ')}`);
+        d.audioTimebase = p.audioTimebase;
+      }
+      if ('bpm' in p) {
+        const bpm = Math.round(num(p.bpm, d.bpm, MIN_BPM, MAX_BPM) * 100) / 100;
+        if (d.audioTimebase === 'time' && bpm !== d.bpm) keepAudioInTime(d, bpm / d.bpm);
+        d.bpm = bpm;
+      }
       if ('swing' in p) d.swing = num(p.swing, d.swing, 0, 1);
       if ('key' in p) {
         const k = normalizeKey(p.key);
@@ -444,9 +452,10 @@ export function applyOp(d, op) {
       for (const u of updates) {
         const c = d.playlist.clips.find((x) => x.id === u.id);
         req(c, `Clip ${u.id} not found`);
-        if ('start' in u) c.start = Math.max(0, Math.round(num(u.start, c.start)));
-        if ('length' in u) c.length = Math.max(1, Math.round(num(u.length, c.length)));
-        if ('offset' in u) c.offset = Math.max(0, Math.round(num(u.offset, c.offset)));
+        const q = clipTimeRound(c.kind);
+        if ('start' in u) c.start = Math.max(0, q(num(u.start, c.start)));
+        if ('length' in u) c.length = Math.max(1, q(num(u.length, c.length)));
+        if ('offset' in u) c.offset = Math.max(0, q(num(u.offset, c.offset)));
         if ('mute' in u) c.mute = !!u.mute;
         if (c.kind === 'audio' && AUDIO_CLIP_KEYS.some((k) => k in u)) Object.assign(c, audioClipFields(u, audioClipFields(c)));
         if (c.kind === 'section' && SECTION_CLIP_KEYS.some((k) => k in u)) Object.assign(c, sectionClipFields(u, sectionClipFields(c)));
@@ -649,4 +658,19 @@ export function describeOps(ops, project) {
       default: return op.type;
     }
   });
+}
+
+/**
+ * A tempo change in a project whose audio follows time: audio clips, master-track sections and track envelope points
+ * move and resize by `factor` (new bpm / old bpm), so every recording plays the same samples at the same second.
+ */
+function keepAudioInTime(d, factor) {
+  for (const c of d.playlist.clips) {
+    if (c.kind !== 'audio' && c.kind !== 'section') continue;
+    for (const k of ['start', 'length', 'offset', 'fadeIn', 'fadeOut']) c[k] = fineTick(c[k] * factor);
+    c.length = Math.max(1, c.length);
+  }
+  for (const t of d.playlist.tracks) {
+    for (const pts of Object.values(t.envelopes || {})) for (const pt of pts) pt.t = fineTick(pt.t * factor);
+  }
 }

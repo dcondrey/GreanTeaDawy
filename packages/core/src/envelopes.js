@@ -1,7 +1,7 @@
 // Track envelopes: volume and pan keyframes for a playlist track across the whole song, edited in envelope rows under
 // the track (as in Soundtrack Pro). Points are { t: song tick, v: 0..1 }. They shape the audio clips on that track
 // only: pattern notes play through their channel's mixer insert, which automation clips control.
-import { num } from './constants.js';
+import { num, fineTick } from './constants.js';
 
 export const TRACK_ENVELOPE_PARAMS = ['volume', 'pan'];
 export const MAX_ENVELOPE_POINTS = 1024;
@@ -69,7 +69,7 @@ export function sanitizeEnvelope(points, param = 'volume') {
   const rest = ENVELOPE_DEFAULTS[param] ?? ENVELOPE_UNITY;
   return points.slice(0, MAX_ENVELOPE_POINTS)
     .filter((p) => p && typeof p === 'object')
-    .map((p) => ({ t: Math.max(0, Math.round(num(p.t, 0))), v: Math.round(num(p.v, rest, 0, 1) * 1e6) / 1e6 }))
+    .map((p) => ({ t: Math.max(0, fineTick(num(p.t, 0))), v: Math.round(num(p.v, rest, 0, 1) * 1e6) / 1e6 }))
     .sort((a, b) => a.t - b.t);
 }
 

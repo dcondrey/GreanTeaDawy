@@ -425,6 +425,11 @@ export function audioClipFor(sample, track, startTick) {
   return createClip({ id: uid('clip'), kind: 'audio', refId: sample.id, track, start: startTick, length });
 }
 
+/** Places a sample on a track as one undoable edit. */
+export function placeAudioClip(sample, track, startTick) {
+  S().dispatch([{ type: 'clip/add', clips: [audioClipFor(sample, track, startTick)] }]);
+}
+
 export const SNAP_OPTIONS = [
   { value: 'none', label: 'No snap', ticks: 1 },
   { value: '1/64', label: '1/64 step', ticks: 6 },

@@ -77,7 +77,7 @@ test('envelopeTicks samples a grid plus every point inside the half-open range',
 test('track/update sets, cleans and removes a volume envelope', () => {
   let p = createDefaultProject();
   p = applyOps(p, [setEnv([{ t: 384.4, v: 0.5 }, { t: -20, v: 2 }, { t: 96, v: -1 }])]);
-  assert.deepEqual(p.playlist.tracks[0].envelopes.volume, [{ t: 0, v: 1 }, { t: 96, v: 0 }, { t: 384, v: 0.5 }], 'whole ticks >= 0, values 0..1, sorted');
+  assert.deepEqual(p.playlist.tracks[0].envelopes.volume, [{ t: 0, v: 1 }, { t: 96, v: 0 }, { t: 384.400390625, v: 0.5 }], 'ticks >= 0 to 1/1024 tick, values 0..1, sorted');
   assert.deepEqual(describeOps([setEnv([])], p), ['Edited playlist track 1 (volume envelope)']);
   for (const clear of [null, []]) {
     const q = applyOps(p, [setEnv(clear)]);
@@ -86,7 +86,7 @@ test('track/update sets, cleans and removes a volume envelope', () => {
   assert.throws(() => applyOps(p, [setEnv([{ t: 0, v: 0.1 }]), { type: 'track/update', index: 0, patch: { envelopes: { width: [] } } }]), /Unknown envelope "width"/);
   assert.throws(() => applyOps(p, [setEnv('loud')]), /list of points/);
   assert.throws(() => applyOps(p, [{ type: 'track/update', index: 0, patch: { envelopes: [] } }]), /must be an object/);
-  assert.deepEqual(p.playlist.tracks[0].envelopes.volume[2], { t: 384, v: 0.5 }, 'a rejected batch changes nothing');
+  assert.deepEqual(p.playlist.tracks[0].envelopes.volume[2], { t: 384.400390625, v: 0.5 }, 'a rejected batch changes nothing');
 });
 
 test('an envelope holds at most MAX_ENVELOPE_POINTS points', () => {

@@ -4,6 +4,12 @@ export const PPQ = 96;
 export const STEPS_PER_BEAT = 4;
 export const STEP = PPQ / STEPS_PER_BEAT; // 24 ticks
 
+// Audio clips (and master-track sections and track envelope points) keep fractions of a tick: a recording needs
+// finer placement than a tick (1 tick ≈ 230 samples at 120 bpm). 1/1024 tick is a binary fraction, so sums and
+// differences of these positions stay exact in floating point and boundary checks (a == b) keep working.
+export const FINE_TICKS = 1024;
+export const fineTick = (t) => Math.round(t * FINE_TICKS) / FINE_TICKS;
+
 export const DEFAULT_BPM = 130;
 export const MIN_BPM = 20;
 export const MAX_BPM = 400;

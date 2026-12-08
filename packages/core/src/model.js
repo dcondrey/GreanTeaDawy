@@ -1,6 +1,6 @@
 import {
   PPQ, STEP, DEFAULT_BPM, DEFAULT_TRACK_COUNT, DEFAULT_INSERT_COUNT, COLORS, MIN_BPM, MAX_BPM,
-  ticksPerBar, clamp, num, MAX_TRACKS, MAX_PATTERN_BARS
+  ticksPerBar, clamp, num, MAX_TRACKS, MAX_PATTERN_BARS, fineTick
 } from './constants.js';
 import { SCALES } from './music.js';
 import { uid } from './ids.js';
@@ -12,6 +12,7 @@ import { fadeShape } from './fades.js';
 
 export const PROJECT_FORMAT = 'greanteadawy-project';
 export const PROJECT_VERSION = 1;
+export const AUDIO_TIMEBASES = ['time', 'beats'];
 
 export const MAX_NUDGE_MS = 50;
 
@@ -85,19 +86,25 @@ export function createMixerInsert(i, opts = {}) {
 
 export function createClip(opts) {
   if (!CLIP_KINDS.includes(opts.kind)) throw new Error(`Invalid clip kind "${opts.kind}"`);
+  const q = clipTimeRound(opts.kind);
   const clip = {
     id: opts.id || uid('clip'),
     kind: opts.kind,
     refId: String(opts.refId),
     track: Math.max(0, Math.round(num(opts.track, 0))),
-    start: Math.max(0, Math.round(num(opts.start, 0))),
-    length: Math.max(1, Math.round(num(opts.length, PPQ * 4))),
-    offset: Math.max(0, Math.round(num(opts.offset, 0))),
+    start: Math.max(0, q(num(opts.start, 0))),
+    length: Math.max(1, q(num(opts.length, PPQ * 4))),
+    offset: Math.max(0, q(num(opts.offset, 0))),
     mute: !!opts.mute
   };
   if (clip.kind === 'audio') Object.assign(clip, audioClipFields(opts));
   if (clip.kind === 'section') Object.assign(clip, sectionClipFields(opts));
   return clip;
+}
+
+/** How a clip kind's times are rounded: audio and sections to fractions of a tick (fineTick), the rest to ticks. */
+export function clipTimeRound(kind) {
+  return kind === 'audio' || kind === 'section' ? fineTick : Math.round;
 }
 
 /** Clip kinds: a section plays part of another track's audio on the master (comp) track (comp.js). */
@@ -117,8 +124,8 @@ export const SECTION_CLIP_KEYS = AUDIO_CLIP_KEYS.filter((k) => k !== 'rate');
 export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, fadeInShape: 'linear', fadeOutShape: 'linear', rate: 1 }) {
   return {
     gain: num(o.gain, base.gain, ...AUDIO_CLIP_LIMITS.gain),
-    fadeIn: Math.max(0, Math.round(num(o.fadeIn, base.fadeIn))),
-    fadeOut: Math.max(0, Math.round(num(o.fadeOut, base.fadeOut))),
+    fadeIn: Math.max(0, fineTick(num(o.fadeIn, base.fadeIn))),
+    fadeOut: Math.max(0, fineTick(num(o.fadeOut, base.fadeOut))),
     fadeInShape: fadeShape(o.fadeInShape ?? base.fadeInShape),
     fadeOutShape: fadeShape(o.fadeOutShape ?? base.fadeOutShape),
     rate: Math.round(num(o.rate, base.rate, ...AUDIO_CLIP_LIMITS.rate) * 10000) / 10000
@@ -169,6 +176,8 @@ export function createEmptyProject(opts = {}) {
     id: opts.id || uid('prj'),
     name: String(opts.name || 'Untitled').slice(0, 100),
     bpm: num(opts.bpm, DEFAULT_BPM, MIN_BPM, MAX_BPM),
+    // 'time': a tempo change keeps audio where it is in seconds (recordings); 'beats': audio stays on its bars
+    audioTimebase: AUDIO_TIMEBASES.includes(opts.audioTimebase) ? opts.audioTimebase : 'time',
     timeSig: [4, 4],
     swing: 0,
     key: opts.key || 'C',
@@ -211,6 +220,8 @@ export function normalizeProject(raw) {
   p.id = base.id;
   p.name = base.name;
   p.bpm = num(p.bpm, DEFAULT_BPM, MIN_BPM, MAX_BPM);
+  // projects saved before the field existed kept audio on its bars when the tempo changed
+  p.audioTimebase = AUDIO_TIMEBASES.includes(raw.audioTimebase) ? raw.audioTimebase : 'beats';
   p.swing = num(p.swing, 0, 0, 1);
   const [tsNum, tsDen] = Array.isArray(raw.timeSig) ? raw.timeSig.map((x) => Math.round(num(x, 4))) : [4, 4];
   p.timeSig = tsNum >= 1 && tsNum <= 32 && [2, 4, 8, 16].includes(tsDen) ? [tsNum, tsDen] : [4, 4];
