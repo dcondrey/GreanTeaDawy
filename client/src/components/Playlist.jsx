@@ -1310,7 +1310,7 @@ export function Playlist() {
         options={SNAP_OPTIONS.filter((o) => o.ticks >= STEP).map((o) => ({ value: o.value, label: o.label }))} />
       <button className={`tbtn small text ${fine ? 'active' : ''}`} aria-pressed={fine} aria-label="Fine time" title={FINE_TIP}
         onClick={() => st.setPref('fineTime', !fine)}>Fine</button>
-      <button className="tbtn small text" aria-label="Audio timebase" title={TIMEBASE_TIP[project.audioTimebase] || TIMEBASE_TIP.beats}
+      <button className="tbtn small text" aria-label={`Audio timebase: ${project.audioTimebase === 'time' ? 'time' : 'beats'}`} title={TIMEBASE_TIP[project.audioTimebase] || TIMEBASE_TIP.beats}
         onClick={() => st.dispatch([{ type: 'project/update', patch: { audioTimebase: project.audioTimebase === 'time' ? 'beats' : 'time' } }])}>
         {project.audioTimebase === 'time' ? 'Audio: time' : 'Audio: beats'}
       </button>

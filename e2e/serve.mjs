@@ -25,7 +25,9 @@ const gpu = http.createServer((req, res) => {
   });
 });
 await new Promise((resolve) => gpu.listen(0, '127.0.0.1', resolve));
-const env = { ...process.env, HOST: '127.0.0.1', PORT: String(port), GPU_WORKER: 'local', GPU_WORKER_URL: `http://127.0.0.1:${gpu.address().port}` };
+// E2E_GPU_WORKER_URL points at a real worker container instead (e2e/voice-real.spec.js; never set in the normal gate)
+const workerUrl = process.env.E2E_GPU_WORKER_URL || `http://127.0.0.1:${gpu.address().port}`;
+const env = { ...process.env, HOST: '127.0.0.1', PORT: String(port), GPU_WORKER: 'local', GPU_WORKER_URL: workerUrl };
 const { server } = await createServer({ ...loadConfig(env), dataDir });
 server.listen(port, '127.0.0.1', () => console.log(`e2e server on http://127.0.0.1:${port} (data: ${dataDir})`));
 

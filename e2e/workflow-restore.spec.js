@@ -103,7 +103,11 @@ test('Spectrum tab: spectrogram, rectangle attenuation, learned noise profile, c
   await expect(page.getByTestId('wave-info')).toContainText('3.000 s');
   // the footer says what the open sample is shared with
   await expect(page.getByTestId('we-usage')).toContainText('Used in 1 project (1 clip)');
-  await page.getByRole('tab', { name: 'Spectrum' }).click();
+  // the tabs are one tab stop; arrow keys move between them and keep the focus on the tab
+  await page.getByRole('tab', { name: 'Wave' }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('tab', { name: 'Spectrum' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Spectrum' })).toBeFocused();
   const cv = page.getByTestId('spec-canvas');
   await expect(cv).toBeVisible();
   const b = await cv.boundingBox();
@@ -153,6 +157,14 @@ test('Spectrum tab: spectrogram, rectangle attenuation, learned noise profile, c
   await expect(page.locator('[data-window="waveEditor"] .window-name')).toContainText('•');
   await rows.nth(3).click();
   await expect(rows.nth(3)).toHaveAttribute('data-testid', 'we-history-row');
+  // from the keyboard: Enter on a row goes there and the focus stays on that row
+  await rows.nth(1).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-testid="we-history"] li').nth(1)).toHaveAttribute('aria-current', 'step');
+  await expect(rows.nth(1)).toBeFocused();
+  await rows.nth(3).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-testid="we-history"] li').nth(3)).toHaveAttribute('aria-current', 'step');
   // save as a new sample: the original stays the same file
   await page.getByRole('button', { name: 'Save as new…' }).click();
   await page.locator('.modal input').fill('Restored Take');

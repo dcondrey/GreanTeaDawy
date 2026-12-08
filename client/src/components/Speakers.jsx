@@ -236,9 +236,16 @@ function ChangeVoice({ sample, choices, gpu }) {
 
   // Accept: the server plans the edit (split at the range, converted audio crossfaded in); it is dispatched as ONE undo
   // step, keyed by the job id so a double click, another tab or a retry cannot insert it twice
-  const accept = async (r) => {
+  // Accept/Discard unmount the button that has the focus: give it to the take's name (still there in every state), so a
+  // keyboard user stays in the list instead of being dropped to the page
+  const keepFocusIn = (e) => {
+    const row = e?.currentTarget?.closest('.rec-take');
+    if (row) requestAnimationFrame(() => { if (!row.contains(document.activeElement)) row.querySelector('.br-name')?.focus(); });
+  };
+  const accept = async (r, e) => {
     const st = useStore.getState();
     if (handled[r.jobId] || !st.project || !r.clipId) return;
+    keepFocusIn(e);
     setHandled((h) => ({ ...h, [r.jobId]: 'working' }));
     try {
       const plan = await api.voiceReplacement(r.jobId, { projectId: st.project.id, clipId: r.clipId });
@@ -251,8 +258,9 @@ function ChangeVoice({ sample, choices, gpu }) {
       setError(e.message);
     }
   };
-  const discard = async (r) => {
+  const discard = async (r, e) => {
     if (handled[r.jobId]) return;
+    keepFocusIn(e);
     setHandled((h) => ({ ...h, [r.jobId]: 'working' }));
     try {
       await api.deleteSample(r.sample.id);
@@ -321,10 +329,9 @@ function ChangeVoice({ sample, choices, gpu }) {
                 <button className="br-name" title="Play" onClick={async () => { await useStore.getState().unlockAudio(); getEngine()?.previewSample(r.sample.id); }}>{r.sample.name}</button>
                 {state !== 'discarded' && <button className="btn tiny" title="The original passage" onClick={() => playRange(r.source.id, r.range.start, r.range.end - r.range.start)}>Original</button>}
                 {state !== 'discarded' && <button className="btn tiny" title="The converted passage" onClick={() => playRange(r.sample.id, r.range.start - r.start, r.range.end - r.range.start)}>Converted</button>}
-                {r.clipId && !state && <button className="btn tiny primary" title="Split the clip at the passage and put the converted audio in, crossfaded: one undo step" onClick={() => accept(r)}>Accept</button>}
-                {!state && <button className="btn tiny" title="Delete the converted sample" onClick={() => discard(r)}>Discard</button>}
-                {state === 'accepted' && <span className="muted">In the song</span>}
-                {state === 'discarded' && <span className="muted">Discarded</span>}
+                {r.clipId && !state && <button className="btn tiny primary" title="Split the clip at the passage and put the converted audio in, crossfaded: one undo step" onClick={(e) => accept(r, e)}>Accept</button>}
+                {!state && <button className="btn tiny" title="Delete the converted sample" onClick={(e) => discard(r, e)}>Discard</button>}
+                <span className="muted" role="status">{state === 'accepted' ? 'In the song' : state === 'discarded' ? 'Discarded' : ''}</span>
                 {state !== 'discarded' && <button className="btn tiny" onClick={() => openSampleEditor(r.sample.id, { tab: 'wave' })}>Edit</button>}
                 {state !== 'discarded' && !r.clipId && <button className="btn tiny" onClick={() => addToSong(r)}>Add to the song</button>}
                 <span className="muted spk-hint">{r.model.split(' (')[0]} · {r.device} · {r.parts} part{r.parts === 1 ? '' : 's'}</span>

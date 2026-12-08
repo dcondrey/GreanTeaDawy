@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixes
+
+- A project read from disk while an edit was being saved could replace the edited copy in memory, losing the edit
+  and moving `rev` backwards; the first copy in the cache now wins.
+- An unreadable or corrupt `samples/index.json` or `folders.json` now stops the server with the file named, instead
+  of starting with an empty library and overwriting every user's sample records on the next change. A missing file
+  still starts an empty library.
+- Project saves are written one at a time in order (an older copy can no longer rename over a newer one), every
+  stored file is fsynced before it replaces the old one, and shutdown waits for saves already running.
+- Deleting two of a user's projects at once can no longer leave them with none, and an op re-sent after a reconnect
+  while its first copy is still applying is acknowledged instead of applied twice.
+
 ### Editing recordings
 
 - **Audio follows time** (`audioTimebase`, new projects): a tempo change keeps every recording, master-track section
@@ -10,6 +22,9 @@
   with `update_project`.
 - Audio clips, sections and envelope points are placed to **1/1024 tick** (about 0.2 samples at 120 bpm); measured in
   a rendered impulse test at ±0.5 frames at 44.1 and 48 kHz.
+- An audio clip now starts on a whole sample frame and reads from the matching position: a clip split off at a fine
+  tick (a voice replacement's tail, a split) plays exactly the samples the unsplit clip did, instead of a sub-sample
+  interpolated copy (up to -42 dB difference before).
 - **Ripple delete** (Shift+Del; Ctrl/Cmd+Shift+Del for every track), **roll** (Shift+drag a shared edge), **slip**
   (Alt+drag inside a clip), clip gain (Alt+Up/Down, a badge on the clip), **Shift+E** adds envelope points at a
   phrase's edges, **Fine** time mode with an `m:ss.mmm` / sample readout, copy/paste clip settings. MCP:

@@ -139,8 +139,11 @@ test('discard removes the converted sample and offers nothing more', async () =>
   await expect(take).toContainText('Lead (as Ben)');
   await expect(take.getByRole('button', { name: 'Accept' })).toHaveCount(0); // nothing to replace in: only a sample
   const count = await state((s) => s.samples.length);
-  await take.getByRole('button', { name: 'Discard' }).click();
-  await expect(take).toContainText('Discarded');
+  // from the keyboard: the focus stays in the take (on its name) when the Discard button goes away
+  await take.getByRole('button', { name: 'Discard' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(take.getByRole('status')).toHaveText('Discarded');
+  await expect(take.locator('.br-name')).toBeFocused();
   await expect.poll(() => state((s) => s.samples.length)).toBe(count - 1);
   expect(lead.id).toBeTruthy();
 });

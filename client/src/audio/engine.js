@@ -718,7 +718,11 @@ export class AudioEngine {
       .sort((a, b) => a - b);
     for (const t of points) gain.linearRampToValueAtTime(valueAt(t), t);
     gain.linearRampToValueAtTime(joinedOut ? valueAt(end) : 0, end);
-    src.start(time, offset, playable * speed);
+    // start on a whole frame and read from the same position in the sample: a clip split off the timeline at a fine
+    // tick between frames then plays the very samples the unsplit clip did, not values interpolated a fraction off
+    const sr = this.ctx.sampleRate;
+    const frame = Math.ceil(time * sr - 1e-6) / sr;
+    src.start(frame, offset + Math.max(0, frame - time) * speed, playable * speed);
     v.end = time + playable;
     v.channelId = '__audio';
     this.voices.add(v);

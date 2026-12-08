@@ -236,9 +236,22 @@ test('Claude: remove_clips ripple closes the gap in one undo; update_project set
 
   expect(await claude.call('update_project', { audioTimebase: 'beats' })).toMatch(/audio timebase beats/);
   await expect.poll(() => state((s) => s.project.audioTimebase)).toBe('beats');
-  await expect(page.getByRole('button', { name: 'Audio timebase' })).toHaveText('Audio: beats');
-  await page.getByRole('button', { name: 'Audio timebase' }).click();
+  // the toolbar toggles work from the keyboard and say their state in their names
+  const timebase = page.getByRole('button', { name: /^Audio timebase/ });
+  await expect(timebase).toHaveAccessibleName('Audio timebase: beats');
+  await expect(timebase).toHaveText('Audio: beats');
+  await timebase.focus();
+  await page.keyboard.press('Enter');
   await expect.poll(() => state((s) => s.project.audioTimebase)).toBe('time');
+  await expect(timebase).toHaveAccessibleName('Audio timebase: time');
+  await expect(timebase).toBeFocused();
+  const fine = page.getByRole('button', { name: 'Fine time' });
+  const wasFine = await fine.getAttribute('aria-pressed');
+  await fine.focus();
+  await page.keyboard.press('Space');
+  await expect(fine).toHaveAttribute('aria-pressed', wasFine === 'true' ? 'false' : 'true');
+  await page.keyboard.press('Space');
+  await expect(fine).toHaveAttribute('aria-pressed', wasFine);
 });
 
 test('no uncaught errors in the browser', async () => {
