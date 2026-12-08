@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Editing recordings
+
+- **Audio follows time** (`audioTimebase`, new projects): a tempo change keeps every recording, master-track section
+  and track envelope point where it was in seconds; clips that met, crossfaded or continued one recording still do.
+  Projects saved before keep the old behaviour (`beats`: audio stays on its bars). Set it in the playlist toolbar or
+  with `update_project`.
+- Audio clips, sections and envelope points are placed to **1/1024 tick** (about 0.2 samples at 120 bpm); measured in
+  a rendered impulse test at ±0.5 frames at 44.1 and 48 kHz.
+- **Ripple delete** (Shift+Del; Ctrl/Cmd+Shift+Del for every track), **roll** (Shift+drag a shared edge), **slip**
+  (Alt+drag inside a clip), clip gain (Alt+Up/Down, a badge on the clip), **Shift+E** adds envelope points at a
+  phrase's edges, **Fine** time mode with an `m:ss.mmm` / sample readout, copy/paste clip settings. MCP:
+  `remove_clips ripple`, `update_clips rollEdge/slipBars`. Master-track sections keep playing their take's audio when a
+  ripple moves it; a ripple that would cut audio a section plays is refused.
+- **Restoration** in the wave editor (Spectrum tab, and `edit_sample`): spectral attenuation of a dragged
+  time × frequency rectangle, noise reduction from a noise selection, click repair (AR detection and interpolation),
+  each with a preview; a **History** panel of applied edits; where a sample is used before it is replaced.
+- Sound changes to existing songs: two clips split from one recording no longer get a 3 ms dip at their join (before:
+  up to 0.375 of the level for 3 ms); a clip scheduled late joins from its middle instead of restarting late.
+  Everything else renders identically (render parity measured: realtime vs offline lag 0, -50.8 dB residual).
+
+### Vocal tools
+
+- **Vocals and accompaniment** (`separate_vocals`): both stems aligned with the source, placed under it with the source
+  muted in one undo step. Measured SI-SDR improvement about 10 dB on CC BY 4.0 VocalSet voices over a synthetic
+  accompaniment. Overlapping singers still cannot be separated (measured -0.2 dB); diarization is labelled as such.
+- **Replace a passage** with a converted voice (`convert_voice replace`, *Change a voice → Replace in*): compare,
+  Accept (split + 20 ms crossfades, one undo step, applied once per job) or Discard; provenance on the new sample.
+- GPU job hardening: a lost `/run` reply is never resubmitted, late results after a cancel are dropped, per-user job
+  cap, exact body-size limit. See `docs/vocal-tools.md` and `docs/gpu-worker.md` (RunPod runbook; live CUDA not run).
+
 ### Track envelopes, fade shapes, crossfades and comping
 
 - **Volume and pan envelopes on playlist tracks**, edited the Soundtrack Pro way: a triangle in each track header opens

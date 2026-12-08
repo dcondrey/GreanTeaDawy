@@ -66,6 +66,12 @@ on the insert or `update_channel volume`):
   boundary in a gap between words or notes (`seconds` gives a precise cut), then mute the take tracks, which still
   play outside the comped span. Ride the comp with the master track's envelopes (the takes' envelopes don't reach
   it) and even out a section with `update_clips gainDb`.
+- **Editing a recording**: `remove_clips ripple:true` closes the gap after a removed breath or count-in;
+  `update_clips slipBars` moves the audio inside a clip, `rollEdge`/`rollToBar` moves the cut between two touching
+  clips. Clean a take before mixing with `edit_sample` `declick`, `denoise` (noise from a quiet range) or
+  `spectral_attenuate` (a whistle or hum box), each saving a new sample; compare `analyze_sample` before and after.
+- **Vocals in a finished song**: `separate_vocals` puts vocals and accompaniment under the source clip and mutes it.
+  It cannot pull apart two singers singing at once; `isolate_speakers` only gates who sings when.
 
 ## 4. Space and glue
 

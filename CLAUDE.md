@@ -26,6 +26,8 @@ packages/core/   @greanteadawy/core — shared by server AND browser (keep it de
   src/fades.js overlaps.js   fade shapes/curves; what a clip dropped on audio does (crossfade | truncate | mix)
   src/comp.js         the master (comp) track: sections, compOps (re-comping), what each take still plays
   src/timeslice.js    edits across a Timeslice selection (F crossfade, Alt+Z trim, transition-point crossfades)
+  src/edits.js        ripple delete, roll, slip, Shift+E edge points, clip settings copy, timecode (op batches)
+  src/restore.js      STFT restoration: spectral attenuation, noise reduction, click repair (edit_sample ops)
   src/midi.js wav.js (multichannel/extensible + extra chunks) summary.js timeline.js constants.js
 server/src/
   index.js            createServer(): express app, security headers, auth, /api, /mcp, static client, WebSocket hub
@@ -39,6 +41,7 @@ server/src/
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)
+  longJobs.js replacePlan.js   background separation/voice jobs; the one-batch passage replacement (split + crossfades)
   gpu.js              optional GPU worker client (RunPod Serverless /run + /status, or the local container's /runsync)
   voiceConvert.js     convert_voice: a WAV range in another sample's voice (options, range reads, GPU parts in order);
                       voice-worker.js (worker thread) + voiceAudio.js: voiced regions, ≤30 s jobs cut in breaths,
@@ -59,9 +62,10 @@ client/src/
                       version.js (app name + version from client/package.json, shown in the About dialog),
                       audioEdit.js (decode at native rate, worker calls, WAV save/replace, the sample-edit job),
                       recorder.js (MicSession: getUserMedia → AudioWorklet capture, meter, monitor)
-  components/         SampleLibrary.jsx (Samples tab: folders, search, select mode), WaveEditor.jsx + PitchView.jsx,
+  components/         SampleLibrary.jsx (Samples tab: folders, search, select mode), WaveEditor.jsx + PitchView.jsx + Spectrogram.jsx,
                       Recorder.jsx
                       … one file per window (Playlist, ChannelRack, PianoRoll, Mixer, …) + ui/ primitives
+scripts/eval/         separation/voice quality metrics (SI-SDR, F0, onsets); fixtures live outside the repo
 client/public/        recorder-worklet.js (served as /recorder-worklet.js: CSP script-src 'self' allows addModule)
 workers/gpu/          the GPU worker container: handler.py (RunPod handler, JSON jobs, MIT), seedvc.py (voice-convert,
                       GPL-3.0 like Seed-VC: the image is GPL-3.0 as a whole), fetch_models.py (pinned, hashed weights),
@@ -92,7 +96,8 @@ server↔browser protocol changed. Update docs (and `npm run docs:mcp` for tool 
 
 ## Core conventions (read before editing)
 
-- **Time**: ticks, `PPQ = 96` per beat, `STEP = 24` (a 16th). Bars come from `ticksPerBar(project)` (time-sig aware).
+- **Time**: ticks, `PPQ = 96` per beat, `STEP = 24` (a 16th). Audio/section clip times and envelope points are fine
+  ticks (`fineTick`, 1/1024 tick, exact binary fractions); `project.audioTimebase` 'time' re-times audio on bpm changes. Bars come from `ticksPerBar(project)` (time-sig aware).
   MCP tools speak 16th-note *steps* (0-based inside patterns) and *bars/tracks* (1-based); bar ranges are inclusive.
 - **Ops are the only way to change a project.** Add a new op type in `core/src/ops.js` (+ `prepareOps` if it creates
   ids, + `describeOps`) rather than mutating projects anywhere else. `applyOps` must be deterministic: random ids/colours

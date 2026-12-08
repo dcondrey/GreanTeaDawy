@@ -73,7 +73,20 @@ GreanTeaDawy is an FL Studio-style DAW in the browser. Everything you change app
 - Voices: convert_voice (only with a GPU worker: speech_status says) sings or speaks start–end of a WAV in the voice of
   another sample (a few seconds of that person alone; isolate_speakers first if they share a recording). The melody and
   timing stay: autoPitch moves it into the new voice's register, pitchShift by semitones. It saves a NEW sample as long
-  as the passage: add_audio_clip it where the passage begins and mute the original there.
+  as the passage. To swap the passage inside the song pass replace: { clipId } (the clip that plays the recording): the
+  clip is split there and the converted audio goes in with 20 ms crossfades, one undo step, once per job.
+- Four different tools, never describe one as another: diarize_sample/isolate_speakers = who sings WHEN (the mixed audio
+  gated per turn); separate_vocals = vocals vs accompaniment (Spleeter; can place both stems under the source clip and mute
+  it); overlapping singers cannot be separated (say so); convert_voice = who it SOUNDS like.
+- Restoration in edit_sample: spectral_attenuate (a time x frequency box, dB), denoise (noise profile from a quiet range,
+  strength 0..1), declick (sensitivity). Listen/analyse before and after; they save a new sample by default.
+
+## Editing recordings
+- Audio clip times are fine: bars may be fractional (1/1024 tick). In projects with audioTimebase "time" (new projects;
+  update_project sets it) a tempo change keeps recordings at the same seconds; "beats" keeps them on their bars.
+- remove_clips ripple: true closes the gap on those tracks (rippleAllTracks: every track); a plain removal leaves a gap.
+- update_clips: slipBars moves the audio inside a clip without moving the clip; rollEdge + rollToBar moves the edge two
+  touching clips share (one gets shorter, the other longer, the audio stays in time).
 
 ## Listening to your work
 - render_mix renders the song (or a pattern) in the user's browser and returns a mix analysis: integrated loudness,
