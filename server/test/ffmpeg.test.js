@@ -33,7 +33,7 @@ function wav24(seconds = 0.5, sr = 44100) {
 
 before(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'gtd-ffmpeg-'));
-  // a fake ffmpeg: reports a version and a few encoders, records its arguments, can fail or hang on request
+  // a fake ffmpeg: reports a version and a few encoders, records its arguments, can fail, hang or wait for the test
   fake = path.join(tmp, 'fake-ffmpeg.cjs');
   await fs.writeFile(fake, `#!/usr/bin/env node
 const fs = require('fs');
@@ -44,6 +44,11 @@ const out = args[args.length - 1].replace(/^file:/, '');
 const title = args.find((a) => a.startsWith('title=')) || '';
 if (title === 'title=SLEEP') { setTimeout(() => {}, 60000); return; }
 if (title === 'title=FAIL') { console.error('Invalid data found when processing input'); process.exit(1); }
+if (title === 'title=HOLD') { // keeps its slot until the test creates "release" next to the output (or a failed test's folder is removed)
+  fs.writeFileSync(out + '.started', '');
+  const dir = require('path').dirname(out);
+  while (fs.existsSync(dir) && !fs.existsSync(require('path').join(dir, 'release'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); // sleeps 10 ms
+}
 fs.writeFileSync(out, 'FAKE AUDIO');
 fs.writeFileSync(out + '.args', JSON.stringify({ args, env: Object.keys(process.env) }));
 `, { mode: 0o755 });
@@ -153,27 +158,40 @@ test('a hanging ffmpeg is killed after the timeout and runs are limited to maxJo
   await fs.mkdir(dir);
   const input = path.join(dir, 'x.wav');
   await fs.writeFile(input, wav24(0.05));
+  const outputs = async (re) => (await fs.readdir(dir)).filter((n) => re.test(n)).sort();
+  // waits for a HOLD run's process, however long a busy machine takes to start it (the test timeout is the limit)
+  const started = async (name) => {
+    while (!(await fs.access(path.join(dir, `${name}.started`)).then(() => true, () => false))) await new Promise((r) => setTimeout(r, 10));
+  };
+  const release = path.join(dir, 'release');
+
+  // only hanging runs get the short timeout, so no outcome depends on how fast a process starts; the second run can
+  // only be killed once it has the slot, which the first gives up when it is killed
   const f = createFfmpeg({ path: fake, timeoutSec: 1, maxJobs: 1 });
-  const t0 = Date.now();
-  const hung = f.convert({ input, format: 'mp3', metadata: { title: 'SLEEP' } });
-  const queued = f.convert({ input, format: 'aac' }); // waits for the slot
-  await assert.rejects(hung, /longer than 1 s/);
-  const ok = await queued;
-  assert.ok(Date.now() - t0 >= 1000, 'the second run waited for the first');
-  assert.equal(ok.name, 'x.m4a');
-  assert.deepEqual((await fs.readdir(dir)).filter((n) => n.endsWith('.mp3')), []);
+  const hung = ['mp3', 'aac'].map((format) => f.convert({ input, format, metadata: { title: 'SLEEP' } }));
+  await Promise.all(hung.map((run) => assert.rejects(run, /longer than 1 s/)));
+  assert.deepEqual(await outputs(/\.(mp3|m4a)$/), []);
+
+  // a waiting run reserves no output name while the one holding the slot is still going
+  const g = createFfmpeg({ path: fake, maxJobs: 1 });
+  const held = g.convert({ input, format: 'mp3', metadata: { title: 'HOLD' } });
+  const queued = g.convert({ input, format: 'aac' });
+  await started('x.mp3');
+  assert.deepEqual(await outputs(/\.m4a$/), []);
+  await fs.writeFile(release, '');
+  assert.equal((await held).name, 'x.mp3');
+  assert.equal((await queued).name, 'x.m4a');
+  await fs.rm(release);
+
   // one user can't fill the queue, and waiting conversions don't leave placeholder files
-  const g = createFfmpeg({ path: fake, timeoutSec: 2, maxJobs: 1 });
-  const runs = [0, 1, 2].map(() => g.convert({ input, format: 'flac', owner: 'u1', metadata: { title: 'SLEEP' } }));
-  runs.forEach((r) => r.catch(() => {})); // they time out later; settled below
+  const runs = [0, 1, 2].map(() => g.convert({ input, format: 'flac', owner: 'u1', metadata: { title: 'HOLD' } }));
   await assert.rejects(g.convert({ input, format: 'flac', owner: 'u1' }), (e) => e.status === 429); // counted at once
-  const flacs = async () => (await fs.readdir(dir)).filter((n) => n.endsWith('.flac')).length;
-  for (let i = 0; i < 100 && (await flacs()) === 0; i++) await new Promise((r) => setTimeout(r, 20));
-  await new Promise((r) => setTimeout(r, 200));
-  assert.equal(await flacs(), 1); // only the running one has an output file; the waiting ones reserve theirs later
+  await started('x.flac');
+  assert.deepEqual(await outputs(/\.flac$/), ['x.flac']); // only the running one has an output file
   const other = g.convert({ input, format: 'mp3', owner: 'u2' }); // other users still queue
-  await Promise.allSettled(runs);
-  assert.match((await other).name, /^x(-\d+)?\.mp3$/);
+  await fs.writeFile(release, '');
+  assert.deepEqual((await Promise.all(runs)).map((r) => r.name), ['x.flac', 'x-2.flac', 'x-3.flac']);
+  assert.equal((await other).name, 'x-2.mp3');
 });
 
 test('real ffmpeg: every format converts and lossless keeps 24-bit', { skip: !realFfmpeg && 'ffmpeg not installed' }, async () => {
