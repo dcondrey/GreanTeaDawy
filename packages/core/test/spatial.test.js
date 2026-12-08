@@ -1,10 +1,11 @@
 // Spatial (Atmos-style) model: object settings, ops, automation, speaker panning, polar input, ADM metadata, WAV chunks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   createDefaultProject, createProjectFromTemplate, applyOps, normalizeProject, summarizeProject, decodeWav, encodeWav,
   normalizeInsertSpatial, isSpatialObject, spatialObjects, speakerGains, SPEAKER_LAYOUTS, polarToPosition,
-  objectPositionAt, objectBlocks, buildAdmXml, admChna, bextChunk, admTime, spatialToNorm, spatialFromNorm, POSITION_PRESETS
+  readWav, splitWavChannels, parseAdm, admPolarToCart, admSeconds as seconds, admImportOps, objectPositionAt, objectBlocks, buildAdmXml, admChna, bextChunk, admTime, spatialToNorm, spatialFromNorm, POSITION_PRESETS
 } from '../src/index.js';
 
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
@@ -239,6 +240,58 @@ test('ADM BWF: axml references resolve, chna rows, bext, extensible WAV with chu
   assert.equal(back.channels.length, 4);
   assert.equal(back.bitsPerSample, 24);
   assert.ok(near(back.channels[3][50], chans[3][50], 1e-5));
+  // BW64 (64-bit sizes) reads back the same, and the export parses into the objects and their positions
+  const bw = encodeWav(chans, 48000, { bitDepth: 24, channelMask: 0, rf64: true, chunks: [{ id: 'chna', data: chna }, { id: 'axml', data: new TextEncoder().encode(xml) }] });
+  assert.equal(String.fromCharCode(...bw.subarray(0, 4)), 'BW64');
+  assert.deepEqual(decodeWav(bw).channels[3], back.channels[3]);
+  const { chunks } = readWav(bw);
+  const adm = parseAdm(new TextDecoder().decode(chunks.axml), chunks.chna);
+  assert.deepEqual(adm.tracks.map((t) => [t.channel, t.kind, t.name]), [[0, 'bed', 'Front Left'], [1, 'bed', 'Front Right'], [2, 'object', 'Lead <vox>'], [3, 'object', 'Pad']]);
+  assert.deepEqual(adm.tracks[3].blocks.map((b) => [b.start, b.x, b.y, b.z]), [[0, -1, 1, 0], [1, 1, -1, 1]]);
+  assert.deepEqual(decodeWav(splitWavChannels(bw, [2])[0]).channels[0], decodeWav(bw).channels[2]);
+  const samples = Object.fromEntries([0, 1, 2, 3].map((c) => [c, { id: `smp${c}`, seconds: 2 }]));
+  const imported = applyOps(createDefaultProject(), admImportOps(createDefaultProject(), adm, samples));
+  assert.equal(imported.spatial.enabled, true);
+  assert.equal(spatialObjects(imported).length, 2);
+  assert.deepEqual(imported.playlist.clips.filter((c) => c.kind === 'audio').map((c) => [c.refId, c.insert]), [0, 1, 2, 3].map((c) => [`smp${c}`, imported.mixer.length - 4 + c]));
+  assert.equal(imported.mixer[imported.mixer.length - 4].pan, -1);
+  assert.ok(imported.automations.length >= 3); // Pad: x, y, z; Lead stands still
+  // markup that never terminates is rejected in linear time (no rescan per opening)
+  const t0 = Date.now();
+  for (const open of ['<!--', '<?', '<![CDATA[', '<a b="']) assert.throws(() => parseAdm(open.repeat(500000), chna), /Malformed|too large/);
+  assert.ok(Date.now() - t0 < 2000);
+  // an object track whose channel format is missing is skipped, and entity names can't reach Object.prototype
+  const objRow = new Uint8Array(44); new DataView(objRow.buffer).setUint16(2, 1, true); new DataView(objRow.buffer).setUint16(4, 1, true);
+  objRow.set(new TextEncoder().encode('AT_00031001_01'), 18);
+  assert.deepEqual(parseAdm('<r/>', objRow).tracks, []);
+  assert.equal(parseAdm('<r/>', objRow).skipped, 1);
+  assert.equal(parseAdm('<audioProgramme audioProgrammeName="a&constructor;b"/>', new Uint8Array(4)).title, 'a&constructor;b');
+  const chnaRows = (formats) => {
+    const c = new Uint8Array(4 + formats.length * 40);
+    const v = new DataView(c.buffer);
+    v.setUint16(2, formats.length, true);
+    formats.forEach((f, i) => { v.setUint16(4 + i * 40, i + 1, true); c.set(new TextEncoder().encode(f), 18 + i * 40); });
+    return c;
+  };
+  // a channel format id named like an Object.prototype member is no common definition
+  const proto = '<audioTrackFormat audioTrackFormatID="AT_00010009_01"><audioStreamFormatIDRef>AS_1</audioStreamFormatIDRef></audioTrackFormat><audioStreamFormat audioStreamFormatID="AS_1"><audioChannelFormatIDRef>constructor</audioChannelFormatIDRef></audioStreamFormat>';
+  assert.deepEqual(parseAdm(proto, chnaRows(['AT_00010009_01'])).tracks.map((t) => [t.name, t.pan]), [['Track 1', 0]]);
+  // rows sharing one channel format can't multiply the parse: together they may look into no more than the XML may hold
+  const shared = `<audioTrackFormat audioTrackFormatID="AT_00031001_01"><audioStreamFormatIDRef>AS_00031001</audioStreamFormatIDRef></audioTrackFormat><audioStreamFormat audioStreamFormatID="AS_00031001"><audioChannelFormatIDRef>AC_00031001</audioChannelFormatIDRef></audioStreamFormat><audioChannelFormat audioChannelFormatID="AC_00031001" typeLabel="0003">${'<audioBlockFormat/>'.repeat(20000)}</audioChannelFormat>`;
+  assert.equal(parseAdm(shared, chnaRows(['AT_00031001_01'])).tracks[0].blocks.length, 20000);
+  assert.throws(() => parseAdm(shared, chnaRows(Array(11).fill('AT_00031001_01'))), /too large/);
+  // a file written by the EBU ADM renderer's tooling (polar positions, a shared track, a DirectSpeakers bed)
+  const ear = readWav(readFileSync(new URL('./fixtures/ear-adm.wav', import.meta.url)));
+  const earAdm = parseAdm(new TextDecoder().decode(ear.chunks.axml), ear.chunks.chna);
+  assert.deepEqual(earAdm.tracks.map((t) => [t.channel, t.kind]), [[0, 'object'], [1, 'object'], [2, 'bed'], [3, 'bed']]);
+  assert.equal(earAdm.skipped, 1); // track 3 carries two UIDs
+  const cube = (az, el, d = 1) => Object.values(admPolarToCart(az, el, d)).map((v) => Math.round(v * 1e3) / 1e3 + 0);
+  assert.deepEqual(earAdm.tracks[0].blocks.map((b) => [b.start, b.duration, b.x + 0, b.y, b.z]), [[0, 0.125, 0, 1, 0], [0.125, 0.125, 1, 1, 0]]);
+  assert.deepEqual([earAdm.tracks[1].blocks[0].x, earAdm.tracks[1].blocks[0].z], [-1, 1]);
+  // BS.2127 reference values computed with the EBU renderer (ear.core.objectbased.conversion)
+  assert.deepEqual([[90, 0], [45, 0], [180, 0], [0, 90], [-110, 0]].map(([az, el]) => cube(az, el)), [[-1, -0.521, 0], [-1, 0.646, 0], [0, -1, 0], [0, 0, 1], [1, -1, 0]]);
+  assert.deepEqual(cube(10, 20, 0.5), [-0.15, 0.5, 0.289]);
+  assert.equal(seconds('00:00:01.123S48000'), 1 + 123 / 48000);
   // 5.1 speaker mask
   const six = encodeWav(Array.from({ length: 6 }, () => new Float32Array(10)), 48000, { bitDepth: 24, channelMask: SPEAKER_LAYOUTS['5.1'].mask });
   assert.equal(new DataView(six.buffer).getUint32(40, true), 0x3f);

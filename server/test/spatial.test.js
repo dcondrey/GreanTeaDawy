@@ -2,8 +2,9 @@
 // export_spatial (browser job with files and server-written positions).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { objectPositionAt } from '@greanteadawy/core';
+import { objectPositionAt, encodeWav, buildAdmXml, admChna } from '@greanteadawy/core';
 import { startServer, agent, mcpClient, callTool, openSocket, makeWav } from './helpers.js';
+import { planAdmImport } from '../src/admImport.js';
 
 let srv;
 let user;
@@ -133,4 +134,27 @@ test('export_spatial needs objects; the job kinds and files are guarded', async 
   // a render job can't upload files; a spatial job can
   const r = await user.post('/api/jobs', { job: { kind: 'nope' } });
   assert.equal(r.status, 400);
+});
+
+test('ADM import: a BW64 upload becomes samples, 3D objects and position automation; bad files change nothing', async () => {
+  const xml = buildAdmXml({ duration: 1, objects: [{ name: 'Fly', blocks: [{ start: 0, duration: 0.5, x: -1, y: 1, z: 0 }, { start: 0.5, duration: 0.5, x: 1, y: 1, z: 0 }] }] });
+  const tone = (f) => Float32Array.from({ length: 4800 }, (_, i) => Math.sin(i * f) * 0.4);
+  const wav = encodeWav([tone(0.1), tone(0.2), tone(0.3)], 4800 * 1, { bitDepth: 24, channelMask: 0, rf64: true, chunks: [{ id: 'chna', data: admChna(1) }, { id: 'axml', data: new TextEncoder().encode(xml) }] });
+  const send = (bytes, name = 'scene.wav') => { const fd = new FormData(); fd.append('file', new Blob([bytes]), name); return user.post(`/api/projects/${pid}/import-adm`, fd); };
+  const before = await project();
+  assert.equal((await send(makeWav(0.1))).status, 400);
+  assert.deepEqual(await project(), before);
+  const r = await send(wav);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.objects, 1);
+  const p = await project();
+  const fly = insertOf(p, 'Fly');
+  assert.equal(p.mixer[fly].spatial.enabled, true);
+  assert.ok(p.automations.some((a) => a.target.index === fly && a.target.param === 'spatialX'));
+  assert.equal(p.playlist.clips.find((c) => c.kind === 'audio' && c.insert === fly)?.insert, fly);
+  assert.equal((await user.get('/api/samples')).body.filter((s) => s.name === 'Fly').length, 1);
+  // the same file again goes into a numbered folder; NUL padding after the metadata is dropped in linear time
+  assert.equal((await send(wav)).body.folder, `${r.body.folder} (2)`);
+  const padded = encodeWav([tone(0.1), tone(0.2), tone(0.3)], 4800, { bitDepth: 24, channelMask: 0, chunks: [{ id: 'chna', data: admChna(1) }, { id: 'axml', data: new TextEncoder().encode(`${xml}${'\0'.repeat(1_000_000)} `) }] });
+  assert.equal(planAdmImport(padded).adm.tracks.filter((t) => t.kind === 'object').length, 1);
 });

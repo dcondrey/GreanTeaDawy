@@ -13,7 +13,8 @@ packages/core/   @greanteadawy/core — shared by server AND browser (keep it de
   src/instruments.js  instrument catalog + presets (param defs drive the UI knobs AND MCP validation),
                       INSTRUMENT_CATEGORIES = Browser sections / + Channel submenus
   src/effects.js      effect catalog (same idea); automatable params are backed by AudioParams in the client
-  src/spatial.js      3D object coordinates, speaker layouts (5.1/7.1/7.1.4), panning gains, ADM XML
+  src/spatial.js      3D object coordinates, speaker layouts (5.1/7.1/7.1.4), panning gains, ADM XML (write)
+  src/adm.js          ADM import: parseAdm (chna + axml → tracks/positions), admImportOps; wav.js reads/writes RF64/BW64
   src/plugins.js      plugin manifest validation, permissions, param values, cleaning generator output
   src/music.js        notes, scales, chords, roman numerals     src/notation.js  step strings ("x---x---")
   src/builders.js     chord/bass/melody/roll generators
@@ -38,6 +39,7 @@ server/src/
                       core: transcript.js (script parsing), diarize.js
   speakerSplit.js     speaker analysis of a library sample (the REST endpoint/MCP glue; isolated speakers → new samples)
   samples.js          per-user sample library + folders (folders.json), usage scan, replace (rev), WAV analysis in a worker
+  admImport.js        BW64/ADM import: planAdmImport (parse + check, changes nothing), then samples, folder and ops
   hub.js              WebSocket live sync, activity log, transport relay, browser "jobs" (render/analyse/generate)
   api.js              REST routes          backend.js  local/remote backend used by MCP tools
   ffmpeg.js           optional ffmpeg detection + safe conversions (MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF)
@@ -47,7 +49,7 @@ server/src/
                       voice-worker.js (worker thread) + voiceAudio.js: voiced regions, ≤30 s jobs cut in breaths,
                       the reference, cross-faded re-assembly at the source's loudness
   plugins.js zip.js sandbox.js   user plugins: store + worklet harness, hardened zip reader, generator sandbox page
-  mcp/                tools.js (server factory), tools/*.js (84 tools; production.js = groove/fills/transitions,
+  mcp/                tools.js (server factory), tools/*.js (85 tools; production.js = groove/fills/transitions,
                       export.js, spatial.js, plugins.js), guide.js (what Claude reads: notation + mixing-by-numbers),
                       prompts.js, http.js, stdio.js
 client/src/

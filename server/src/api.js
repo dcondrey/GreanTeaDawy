@@ -79,6 +79,13 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     const p = await store.applyOps(req.params.id, req.body?.ops, { source, clientId: req.body?.clientId, userId: req.user.id, undoable: source === 'mcp' });
     res.json({ rev: p.rev, project: p });
   }));
+  // a BW64/ADM file: uploaded (the studio) or already in the user's exports (MCP)
+  r.post('/projects/:id/import-adm', upload.single('file'), wrap(async (req, res) => {
+    const exportName = req.body?.exportName;
+    if (!req.file && typeof exportName !== 'string') throw httpError(400, 'Send a "file" upload or an exportName');
+    const startBar = Math.max(1, Number(req.body?.startBar) || 1);
+    res.status(201).json({ ok: true, ...(await backendFor(req.user).importAdm(req.params.id, { buffer: req.file?.buffer, exportName: req.file?.originalname ?? exportName, startBar })) });
+  }));
   r.post('/projects/:id/undo', wrap(async (req, res) => {
     res.json(await store.undoLast(req.params.id, req.user.id, { force: !!req.body?.force }));
   }));

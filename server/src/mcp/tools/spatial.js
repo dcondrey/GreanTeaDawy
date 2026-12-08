@@ -235,4 +235,19 @@ export function registerSpatialTools({ tool, backend, load }) {
     if (format === 'adm') lines.push('ADM BWF is experimental (ITU-R BS.2076 metadata, not Dolby-certified): Atmos tools may need the object/bed assignment checked after import.');
     return ok(lines.join('\n'), { files, objects: r.objects, channels: r.channels || null });
   });
+
+  tool('import_adm', {
+    title: 'Import a BW64/ADM file',
+    description: `Bring an ADM broadcast-wave file (BW64/RF64 with chna + axml chunks, e.g. from the Unity ADM recorder or another object-audio tool) into a project. Every track becomes a mono sample (in a new "ADM …" folder), an audio clip on its own playlist track and its own mixer insert; object tracks become 3D objects with x/y/z automation clips (spatial mix is switched on), bed channels become panned inserts. The file must already be in the user's exports folder (put it there, or upload it with File → Import ADM/BW64 in the studio). Max 30 objects per project.`,
+    inputSchema: {
+      projectId: projectIdArg,
+      file: z.string().describe('File name in the exports folder, e.g. "scene.wav"'),
+      startBar: z.number().min(1).optional().describe('1-based bar where the audio starts (default 1)')
+    },
+    annotations: A.edit
+  }, async ({ projectId, file, startBar = 1 }) => {
+    const p = await load(projectId);
+    const r = await backend.importAdm(p.id, { exportName: file, startBar });
+    return ok(`Imported ${r.objects} 3D object(s) and ${r.beds} bed track(s) (${r.seconds.toFixed(1)} s) from ${file}${r.folder ? ` into sample folder "${r.folder}"` : ''}${r.skipped ? `; skipped ${r.skipped} unsupported track(s) (HOA/binaural/matrix)` : ''}. Use move_object / place_object to adjust positions, or export_spatial to render.`);
+  });
 }

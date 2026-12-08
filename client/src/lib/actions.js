@@ -372,6 +372,20 @@ export async function importMidi() {
   }
 }
 
+/** Import a BW64/ADM file (e.g. Unity's ADM recorder): every track becomes a sample, clip and insert; objects are placed in 3D. */
+export async function importAdm() {
+  const s = S();
+  const file = await pickFile('.wav,.bw64,.rf64');
+  if (!file) return;
+  s.toast('Importing ADM…');
+  try {
+    const r = await api.importAdm(s.project.id, file);
+    s.toast(`Imported ${r.objects} 3D object(s) and ${r.beds} bed track(s)`, 'success');
+  } catch (e) {
+    s.toast(`ADM import failed: ${e.message}`, 'error');
+  }
+}
+
 export async function uploadSamples(files, { folderId = null } = {}) {
   const s = S();
   const out = [];

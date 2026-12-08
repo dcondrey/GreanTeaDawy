@@ -76,3 +76,10 @@ Claude has `set_spatial`, `place_object`, `move_object` and `export_spatial` (an
 > the drop, then give me a binaural and a 7.1.4 file."*
 
 See [Making music with Claude](claude-mcp.md#spatial-atmos-style-mixing).
+
+## Importing ADM / BW64
+
+*File → Import ADM / BW64 (3D audio)…* (or Claude's `import_adm`, for a file in your exports folder) reads a BW64/RF64 file with
+`chna` and `axml` chunks, such as the Unity ADM recorder writes. Every track becomes a mono sample (folder "ADM …"), an
+audio clip on its own playlist track and its own mixer insert. Object tracks become 3D objects with x/y/z automation;
+bed channels become panned inserts; HOA, binaural and matrix tracks are skipped. Large files need a higher `MAX_UPLOAD_MB`.

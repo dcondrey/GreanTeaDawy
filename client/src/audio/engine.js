@@ -680,8 +680,11 @@ export class AudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = speed;
+    // a clip routed to a mixer insert (an imported ADM object) plays through it; otherwise through its track strip
     const track = this.project?.playlist.tracks[via ? via.section.track : clip.track];
-    const v = new Voice(this.ctx, track ? this.trackStrip(track.id).gain : this.clipBus(), time);
+    const out = !via && clip.insert > 0 && this.inserts.length ? this.inserts[Math.min(clip.insert, this.inserts.length - 1)].input
+      : track ? this.trackStrip(track.id).gain : this.clipBus();
+    const v = new Voice(this.ctx, out, time);
     v.add(src);
     const g = this.ctx.createGain();
     src.connect(g).connect(v.out);

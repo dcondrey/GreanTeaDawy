@@ -26,3 +26,4 @@ export * from './autotune.js';
 export * from './transcript.js';
 export * from './diarize.js';
 export { resampleChannels } from './resample.js';
+export * from './adm.js';

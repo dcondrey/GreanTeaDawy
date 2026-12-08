@@ -112,17 +112,19 @@ export const CLIP_KINDS = ['pattern', 'audio', 'automation', 'section'];
 
 export const AUDIO_CLIP_LIMITS = { gain: [0, 4], rate: [0.25, 4] };
 /** The audio-only clip fields (audioClipFields). */
-export const AUDIO_CLIP_KEYS = ['gain', 'fadeIn', 'fadeOut', 'fadeInShape', 'fadeOutShape', 'rate'];
+export const AUDIO_CLIP_KEYS = ['gain', 'fadeIn', 'fadeOut', 'fadeInShape', 'fadeOutShape', 'rate', 'insert'];
 /** A section's own fields: an audio clip's, without the rate (it plays its source at the source's speed). */
-export const SECTION_CLIP_KEYS = AUDIO_CLIP_KEYS.filter((k) => k !== 'rate');
+export const SECTION_CLIP_KEYS = AUDIO_CLIP_KEYS.filter((k) => k !== 'rate' && k !== 'insert');
 
 /**
  * Audio clip settings: gain (linear, 1 = as recorded), fadeIn/fadeOut (ticks) and their fadeInShape/fadeOutShape
  * (FADE_SHAPES; linear is how fades played before shapes), rate (playback speed: 1 = original,
- * project bpm / loop bpm "repitches" a loop to the project tempo, like turntable speed).
+ * project bpm / loop bpm "repitches" a loop to the project tempo, like turntable speed), insert (mixer insert the clip
+ * plays through; 0 = its track's strip).
  */
-export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, fadeInShape: 'linear', fadeOutShape: 'linear', rate: 1 }) {
+export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0, fadeInShape: 'linear', fadeOutShape: 'linear', rate: 1, insert: 0 }) {
   return {
+    insert: Math.max(0, Math.round(num(o.insert, base.insert ?? 0))),
     gain: num(o.gain, base.gain, ...AUDIO_CLIP_LIMITS.gain),
     fadeIn: Math.max(0, fineTick(num(o.fadeIn, base.fadeIn))),
     fadeOut: Math.max(0, fineTick(num(o.fadeOut, base.fadeOut))),
@@ -133,7 +135,7 @@ export function audioClipFields(o = {}, base = { gain: 1, fadeIn: 0, fadeOut: 0,
 }
 
 export function sectionClipFields(o = {}, base) {
-  const { rate: _rate, ...fields } = audioClipFields(o, base && { ...base, rate: 1 });
+  const { rate: _rate, insert: _insert, ...fields } = audioClipFields(o, base && { ...base, rate: 1, insert: 0 });
   return fields;
 }
 
