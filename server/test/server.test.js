@@ -224,3 +224,99 @@ test('speakers: REST and MCP report missing models, reject non-WAV and foreign s
   await mcp.close();
   await user.del(`/api/samples/${up.body.id}`);
 });
+
+test('store: a cold read that finishes after an edit does not bring back the old project', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gtd-race-'));
+  try {
+    const first = await new ProjectStore(dir).init();
+    const p = await first.create({ ownerId: 'u1', name: 'before' });
+    await first.flush();
+    const store = await new ProjectStore(dir).init();
+    const readA = store.get(p.id);
+    const readB = store.get(p.id); // both miss the cache
+    await readA;
+    await store.applyOps(p.id, [{ type: 'project/update', patch: { name: 'after' } }], { userId: 'u1' });
+    await readB;
+    const now = await store.get(p.id);
+    assert.equal(now.name, 'after');
+    assert.equal(now.rev, 1);
+    await store.flush();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('samples: a corrupt index stops the start instead of being overwritten with an empty list', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gtd-samples-'));
+  try {
+    const { SampleLibrary } = await import('../src/samples.js');
+    await fs.mkdir(path.join(dir, 'samples'));
+    const index = path.join(dir, 'samples', 'index.json');
+    for (const bad of ['[{"id":"s1"', '{"id":"s1"}']) {
+      await fs.writeFile(index, bad);
+      await assert.rejects(new SampleLibrary(dir).init(), /Cannot read .*index\.json/);
+      assert.equal(await fs.readFile(index, 'utf8'), bad);
+    }
+    await fs.rm(index);
+    const lib = await new SampleLibrary(dir).init(); // a missing index is a new, empty library
+    assert.deepEqual(lib.items, []);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('websocket: an op re-sent while the first copy is still applying is applied once', async () => {
+  const pid = (await user.get('/api/projects')).body[0].id;
+  const revBefore = (await user.get(`/api/projects/${pid}`)).body.rev;
+  const sock = openSocket(srv.base, user.cookie);
+  assert.equal(await sock.opened, true);
+  sock.ws.send(JSON.stringify({ type: 'hello', clientId: 'c-inflight' }));
+  sock.ws.send(JSON.stringify({ type: 'subscribe', projectId: pid }));
+  await waitFor(() => sock.messages.find((m) => m.type === 'project'));
+  const op = JSON.stringify({ type: 'ops', projectId: pid, opId: 'op-inflight', ops: [{ type: 'project/update', patch: { bpm: 133 } }] });
+  sock.ws.send(op);
+  sock.ws.send(op); // no wait: arrives while the first is applying
+  await waitFor(() => sock.messages.filter((m) => m.type === 'ack' && m.opId === 'op-inflight').length === 2);
+  const acks = sock.messages.filter((m) => m.type === 'ack' && m.opId === 'op-inflight');
+  assert.equal(acks[0].rev, acks[1].rev);
+  assert.equal((await user.get(`/api/projects/${pid}`)).body.rev, revBefore + 1);
+  sock.ws.close();
+});
+
+test('store: deleting two of a user\'s two projects at once keeps one', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gtd-del-'));
+  try {
+    const store = await new ProjectStore(dir).init();
+    const a = await store.create({ ownerId: 'u1', name: 'a' });
+    const b = await store.create({ ownerId: 'u1', name: 'b' });
+    const results = await Promise.allSettled([store.removeOwned(a.id, 'u1'), store.removeOwned(b.id, 'u1')]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal((await store.list('u1')).length, 1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('store: writes land in order and flush waits for writes already running', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gtd-write-'));
+  try {
+    const store = await new ProjectStore(dir, { saveDelay: 60_000 }).init();
+    const p = await store.create({ ownerId: 'u1', name: 'v0' });
+    const onDisk = async () => JSON.parse(await fs.readFile(store.file(p.id), 'utf8'));
+    for (let i = 1; i <= 20; i++) {
+      await store.applyOps(p.id, [{ type: 'project/update', patch: { name: `v${i}` } }], { userId: 'u1' });
+      store.writeNow(p.id); // many overlapping writes: the last one to rename must carry the newest copy
+    }
+    await store.flush();
+    assert.equal((await onDisk()).name, 'v20');
+    assert.equal((await onDisk()).rev, 20);
+    const running = store.writeNow(p.id);
+    await store.applyOps(p.id, [{ type: 'project/update', patch: { name: 'last' } }], { userId: 'u1' });
+    await store.flush(); // the pending timer write and the running write both finish before flush returns
+    await running;
+    assert.equal((await onDisk()).name, 'last');
+    assert.deepEqual((await fs.readdir(path.join(dir, 'projects'))).filter((f) => f.endsWith('.tmp')), []);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

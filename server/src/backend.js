@@ -68,9 +68,7 @@ export function createLocalBackend({ store, samples, users, hub = null, user, pu
     getProject: (id) => store.getOwned(id, uidOf),
     createProject: (opts) => store.create({ ...opts, ownerId: uidOf }),
     deleteProject: async (id) => {
-      await store.getOwned(id, uidOf);
-      if ((await store.list(uidOf)).length <= 1) throw httpError(400, "Can't delete the user's only project — create another one first");
-      await store.remove(id);
+      await store.removeOwned(id, uidOf, "Can't delete the user's only project — create another one first");
     },
     duplicateProject: (id, name) => store.duplicate(id, uidOf, name),
     applyOps: (id, ops) => store.applyOps(id, ops, { source: 'mcp', userId: uidOf, undoable: true }),

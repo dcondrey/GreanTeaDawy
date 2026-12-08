@@ -335,12 +335,23 @@ export class SampleLibrary extends EventEmitter {
   async init() {
     await fs.mkdir(this.dir, { recursive: true });
     const readJson = async (file) => {
+      // only a missing file means "empty": anything unreadable must stop the start, or the next save would
+      // overwrite every user's sample records with an empty list
+      let text;
       try {
-        const v = JSON.parse(await fs.readFile(file, 'utf8'));
-        return Array.isArray(v) ? v : [];
-      } catch {
-        return [];
+        text = await fs.readFile(file, 'utf8');
+      } catch (e) {
+        if (e.code === 'ENOENT') return [];
+        throw new Error(`Cannot read ${file}: ${e.message}`);
       }
+      let v;
+      try {
+        v = JSON.parse(text);
+      } catch (e) {
+        throw new Error(`Cannot read ${file}: ${e.message}`);
+      }
+      if (!Array.isArray(v)) throw new Error(`Cannot read ${file}: expected a JSON array`);
+      return v;
     };
     this.items = await readJson(this.indexPath);
     this.folders = (await readJson(this.foldersPath)).filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string');

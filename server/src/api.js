@@ -68,9 +68,7 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
   r.get('/projects/:id/meta', wrap(async (req, res) => res.json(meta(await owned(req)))));
   r.get('/projects/:id/summary', wrap(async (req, res) => res.type('text/plain').send(summarizeProject(await owned(req)))));
   r.delete('/projects/:id', wrap(async (req, res) => {
-    await owned(req);
-    if ((await store.list(req.user.id)).length <= 1) throw httpError(400, "You can't delete your only project — create another one first");
-    await store.remove(req.params.id);
+    await store.removeOwned(req.params.id, req.user.id);
     res.json({ ok: true });
   }));
   r.post('/projects/:id/duplicate', wrap(async (req, res) => {

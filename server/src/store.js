@@ -6,7 +6,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { applyOps, prepareOps, normalizeProject, createProjectFromTemplate, describeOps, uid } from '@greanteadawy/core';
 import { httpError } from './errors.js';
-import { writeFileAtomic } from './fsutil.js';
+import { writeFileAtomic, writeFileDurable } from './fsutil.js';
 
 const SAVE_DELAY_MS = 400;
 const MAX_VERSIONS = 50;
@@ -29,6 +29,7 @@ export class ProjectStore extends EventEmitter {
     this.cache = new Map();
     this.timers = new Map();
     this.locks = new Map(); // projectId -> promise chain (serializes edits + writes)
+    this.writes = new Map(); // projectId -> promise chain of file writes (each writes the newest copy, in order)
     this.undo = new Map(); // projectId -> [{ project, revAfter, description, time }]
     // tombstones: deleted ids must never be resurrected by a late read or write (ids are never reused, so this grows
     // by one short string per deleted project)
@@ -72,6 +73,8 @@ export class ProjectStore extends EventEmitter {
     }
     const p = { ...normalizeProject(raw), ownerId: raw.ownerId || null };
     if (this.deleted.has(id)) throw httpError(404, `Project ${id} not found`); // deleted while reading
+    // another read (or an edit) filled the cache while this one waited on disk: that copy is current
+    if (this.useCache && this.cache.has(id)) return this.cache.get(id);
     this.cache.set(id, p);
     return p;
   }
@@ -113,6 +116,18 @@ export class ProjectStore extends EventEmitter {
     return this.create({ ownerId, project: JSON.parse(JSON.stringify(src)), name: name || `${src.name} (copy)` });
   }
 
+  /**
+   * Delete one of a user's projects, refusing to delete their last one. Deletes by the same user run one at a time,
+   * so two at once can't both see "2 left" and leave none.
+   */
+  removeOwned(id, ownerId, lastMessage = "You can't delete your only project — create another one first") {
+    return this.withLock(`owner:${ownerId}`, async () => {
+      await this.getOwned(id, ownerId);
+      if ((await this.list(ownerId)).length <= 1) throw httpError(400, lastMessage);
+      await this.remove(id);
+    });
+  }
+
   /** Delete a project and its versions (waits for edits in flight; a late save can't bring it back). */
   remove(id) {
     return this.withLock(id, async () => {
@@ -122,6 +137,7 @@ export class ProjectStore extends EventEmitter {
       clearTimeout(this.timers.get(id));
       this.timers.delete(id);
       this.undo.delete(id);
+      await this.writes.get(id); // a write already renaming must land before the file is removed
       await fs.rm(this.file(id), { force: true });
       await fs.rm(path.join(this.versionsDir, id), { recursive: true, force: true });
       this.emit('list-changed', p.ownerId);
@@ -284,26 +300,34 @@ export class ProjectStore extends EventEmitter {
     }, this.saveDelay));
   }
 
-  async writeNow(id) {
-    const p = this.cache.get(id);
-    if (!p || this.deleted.has(id)) return;
-    const tmp = `${this.file(id)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(p));
-    if (this.deleted.has(id)) {
-      await fs.rm(tmp, { force: true });
-      return;
-    }
-    await fs.rename(tmp, this.file(id));
-    if (this.deleted.has(id)) await fs.rm(this.file(id), { force: true }); // deleted during the rename
+  /**
+   * Write the project's newest copy. Writes of one project run in order (an older copy can never rename over a
+   * newer one) and each is fsynced before it replaces the file.
+   */
+  writeNow(id) {
+    const file = this.file(id);
+    const prev = this.writes.get(id) || Promise.resolve();
+    const run = prev.catch(() => {}).then(async () => {
+      const p = this.cache.get(id); // read when this write starts, so it carries every edit made before it
+      if (!p || this.deleted.has(id)) return;
+      await writeFileDurable(file, JSON.stringify(p), { abort: () => this.deleted.has(id) });
+    });
+    const tail = run.catch(() => {});
+    this.writes.set(id, tail);
+    tail.then(() => { if (this.writes.get(id) === tail) this.writes.delete(id); });
+    return run;
   }
 
+  /** Write every pending save now and wait for writes already in progress (shutdown). */
   async flush() {
     const ids = [...this.timers.keys()];
     for (const id of ids) {
       clearTimeout(this.timers.get(id));
       this.timers.delete(id);
-      await this.writeNow(id);
     }
+    const results = await Promise.allSettled([...ids.map((id) => this.writeNow(id)), ...this.writes.values()]);
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 }
 

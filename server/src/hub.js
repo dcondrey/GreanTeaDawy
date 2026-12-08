@@ -14,7 +14,9 @@ export class Hub {
     this.sessions = sessions;
     this.clients = new Set();
     this.activity = new Map(); // userId -> recent activity entries
-    this.seenOps = new Map(); // "userId:projectId:opId" -> rev (dedupe ops re-sent after a reconnect)
+    // userId -> Map("projectId:opId" -> Promise<rev>): dedupes ops re-sent after a reconnect, also while the first
+    // copy is still being applied; per user so one busy user can't evict another's entries
+    this.seenOps = new Map();
     this.jobs = new Map(); // jobId -> { userId, client, resolve, reject, timer, ... }
     this.ensuring = new Map(); // userId -> pending ensureProject()
 
@@ -22,7 +24,7 @@ export class Hub {
     for (const evt of ['updated', 'removed', 'token-changed', 'password-changed']) {
       users.on(evt, (u) => this.revalidate(u.id));
     }
-    users.on('removed', (u) => this.activity.delete(u.id));
+    users.on('removed', (u) => { this.activity.delete(u.id); this.seenOps.delete(u.id); });
 
     store.on('ops', (evt) => {
       const msg = { type: 'ops', ...evt };
@@ -162,18 +164,31 @@ export class Hub {
       }
       case 'ops': {
         if (!client.projectId || msg.projectId !== client.projectId) throw new Error('Not subscribed to this project');
-        const key = msg.opId ? `${client.userId}:${client.projectId}:${String(msg.opId).slice(0, 100)}` : null;
-        if (key && this.seenOps.has(key)) {
-          send(client.ws, { type: 'ack', opId: msg.opId, rev: this.seenOps.get(key), duplicate: true });
-          return;
+        const key = msg.opId ? `${client.projectId}:${String(msg.opId).slice(0, 100)}` : null;
+        let seen = null;
+        if (key) {
+          seen = this.seenOps.get(client.userId);
+          if (!seen) this.seenOps.set(client.userId, (seen = new Map()));
+          const first = seen.get(key);
+          if (first) {
+            // the first copy failed (and was forgotten below) or applied: either way this copy isn't applied again
+            const rev = await first.catch(() => null);
+            if (rev !== null) {
+              send(client.ws, { type: 'ack', opId: msg.opId, rev, duplicate: true });
+              return;
+            }
+          }
+        }
+        const applying = this.store.applyOps(msg.projectId, msg.ops, { source: 'ui', clientId: client.clientId, userId: client.userId, coalesce: msg.coalesce })
+          .then((p) => p.rev);
+        if (key) {
+          seen.set(key, applying);
+          if (seen.size > 2000) seen.delete(seen.keys().next().value);
+          applying.catch(() => { if (seen.get(key) === applying) seen.delete(key); });
         }
         try {
-          const p = await this.store.applyOps(msg.projectId, msg.ops, { source: 'ui', clientId: client.clientId, userId: client.userId, coalesce: msg.coalesce });
-          if (key) {
-            this.seenOps.set(key, p.rev);
-            if (this.seenOps.size > 20000) this.seenOps.delete(this.seenOps.keys().next().value);
-          }
-          send(client.ws, { type: 'ack', opId: msg.opId, rev: p.rev });
+          const rev = await applying;
+          send(client.ws, { type: 'ack', opId: msg.opId, rev });
         } catch (e) {
           // reject + resync the client with the authoritative state
           const project = await this.store.getOwned(msg.projectId, client.userId).catch(() => null);
