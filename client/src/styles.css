@@ -823,4 +823,3 @@ a.br-name:hover { text-decoration: underline; }
 .pl-readout { font: 10px var(--mono); color: var(--muted); white-space: nowrap; padding: 0 4px; }
 .ui-select.dim { opacity: 0.5; }
 .time-display .time-fine { font: 9px var(--mono); color: var(--accent, #7fd1b9); }
-.tbtn.small.text.tb-timebase { font-size: 10px; }

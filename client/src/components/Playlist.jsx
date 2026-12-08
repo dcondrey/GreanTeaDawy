@@ -58,6 +58,11 @@ const SLICE_TIP = 'Timeslice (W): drag across tracks to select a stretch of time
 const ENV_WITH_CLIPS_TIP = 'Move envelope points with clips (Alt+E): when on, an audio clip you move or duplicate takes the ' +
   'volume and pan points under it along, so its curve stays exactly as it was, and the rest of each envelope stays put. ' +
   'Off: clips move on their own.';
+const TIMEBASE_TIP = {
+  time: 'Audio timebase: time. A tempo change keeps recordings where they are in seconds (clips, sections and envelopes are re-timed). Click to switch to beats.',
+  beats: 'Audio timebase: beats. A tempo change keeps audio on its bars, so recordings drift in seconds. Click to switch to time (recordings keep their seconds).'
+};
+
 const FINE_TIP = 'Fine time: positions, trims and fades land on any 1/1024 tick instead of the Snap grid, you can zoom in much further, ' +
   'and a readout shows the selected clip as min:sec.ms and sample frames. Turn it off for the musical grid again.';
 const COMP_ONLY = 'The master track plays stretches of other tracks: select one with the Timeslice tool (W) and drag it here';
@@ -1303,6 +1308,10 @@ export function Playlist() {
         options={SNAP_OPTIONS.filter((o) => o.ticks >= STEP).map((o) => ({ value: o.value, label: o.label }))} />
       <button className={`tbtn small text ${fine ? 'active' : ''}`} aria-pressed={fine} aria-label="Fine time" title={FINE_TIP}
         onClick={() => st.setPref('fineTime', !fine)}>Fine</button>
+      <button className="tbtn small text" aria-label="Audio timebase" title={TIMEBASE_TIP[project.audioTimebase] || TIMEBASE_TIP.beats}
+        onClick={() => st.dispatch([{ type: 'project/update', patch: { audioTimebase: project.audioTimebase === 'time' ? 'beats' : 'time' } }])}>
+        {project.audioTimebase === 'time' ? 'Audio: time' : 'Audio: beats'}
+      </button>
       {fine && readout && <span className="pl-readout" data-testid="pl-readout" title="Start, length and source position of the selected clip (hh:mm:ss.mmm; samples at 48 kHz)">{readout}</span>}
       <span className="sep" />
       <span className="label" title={OVERLAP_TIP}>Overlap</span>

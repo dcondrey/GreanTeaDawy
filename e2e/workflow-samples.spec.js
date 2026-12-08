@@ -363,7 +363,7 @@ test('speakers: opens from a sample, explains the missing models and offers the 
   await row('Interview').getByRole('button', { name: 'More actions for Interview' }).click();
   await menuItem(page, 'Separate speakers…');
   const win = page.locator('[data-window="speakers"]');
-  await expect(win.getByLabel('Recording')).toContainText('Interview');
+  await expect(win.getByLabel(/^Recording/)).toContainText('Interview');
   await expect(win.locator('.spk-models')).toContainText('not installed');
   await expect(win.getByRole('button', { name: /Install pyannote segmentation/ })).toBeVisible();
   await expect(win.getByRole('button', { name: 'Find speakers' })).toBeDisabled();

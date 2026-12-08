@@ -33,10 +33,6 @@ function exportFormatItems(info) {
   ];
 }
 
-const TIMEBASE_TIP = {
-  time: 'Audio timebase: time. A tempo change keeps recordings where they are in seconds (clips, sections and envelopes are re-timed). Click to switch to beats.',
-  beats: 'Audio timebase: beats. A tempo change keeps audio on its bars, so recordings drift in seconds. Click to switch to time (recordings keep their seconds).'
-};
 
 function TimeDisplay() {
   const project = useStore((s) => s.project);
@@ -194,10 +190,6 @@ export function Toolbar() {
             onChange={(v) => st.dispatch([{ type: 'project/update', patch: { bpm: v } }], { coalesce: 'bpm' })} />
           <span className="tempo-label">BPM</span>
         </div>
-        <button className="tbtn small text tb-timebase" aria-label="Audio timebase" title={TIMEBASE_TIP[project.audioTimebase] || TIMEBASE_TIP.beats}
-          onClick={() => st.dispatch([{ type: 'project/update', patch: { audioTimebase: project.audioTimebase === 'time' ? 'beats' : 'time' } }])}>
-          {project.audioTimebase === 'time' ? 'Audio: time' : 'Audio: beats'}
-        </button>
         <TapTempo />
         <button className={`tbtn metro ${metronome ? 'active' : ''}`} title="Metronome" onClick={st.toggleMetronome}><Icon name="metronome" /></button>
         <TimeDisplay />
