@@ -817,3 +817,10 @@ a.br-name:hover { text-decoration: underline; }
 .spk-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .spk-status { color: var(--muted); }
 .spk-status summary { cursor: pointer; }
+
+/* Playlist: clip gain badge and the fine-time readout */
+.playlist-grid .clip .clip-gain { position: absolute; right: 3px; bottom: 2px; font: 9px var(--mono); color: #fff; background: rgba(0, 0, 0, 0.55); padding: 0 3px; border-radius: 3px; pointer-events: none; z-index: 3; }
+.pl-readout { font: 10px var(--mono); color: var(--muted); white-space: nowrap; padding: 0 4px; }
+.ui-select.dim { opacity: 0.5; }
+.time-display .time-fine { font: 9px var(--mono); color: var(--accent, #7fd1b9); }
+.tbtn.small.text.tb-timebase { font-size: 10px; }

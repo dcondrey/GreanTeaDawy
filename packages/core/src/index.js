@@ -11,6 +11,7 @@ export * from './fades.js';
 export * from './overlaps.js';
 export * from './comp.js';
 export * from './timeslice.js';
+export * from './edits.js';
 export * from './notation.js';
 export * from './builders.js';
 export * from './templates.js';

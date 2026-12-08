@@ -260,7 +260,7 @@ Text overview of a project: tempo, key, channels, every pattern as step grids / 
 
 ### `update_project`
 
-Change tempo, swing, time signature, name or key/scale.
+Change tempo, swing, time signature, name, key/scale or the audio timebase (what a tempo change does to recordings).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -271,6 +271,7 @@ Change tempo, swing, time signature, name or key/scale.
 | `timeSignature` | string |  | e.g. "4/4", "3/4", "6/8" |
 | `key` | string |  |  |
 | `scale` | `major` \| `minor` \| `harmonicMinor` \| `melodicMinor` \| `dorian` \| `phrygian` \| `lydian` \| `mixolydian` \| `locrian` \| `majorPentatonic` \| `minorPentatonic` \| `blues` \| `hirajoshi` \| `inSen` \| `iwato` \| `yo` \| `bhairav` \| `todi` \| `purvi` \| `marwa` \| `chromatic` |  |  |
+| `audioTimebase` | `time` \| `beats` |  | How a tempo change treats audio clips, master-track sections and track envelopes. 'time' (new projects): recordings keep their place, length and source position in SECONDS, so a vocal stays in sync with itself when you change bpm (the grid moves under it). 'beats' (projects made before this setting): audio stays on its bars and bar-relative length, so it shifts in seconds. Switching does not move anything by itself; it only changes what the next bpm change does. Pattern clips and notes always follow the grid. |
 
 ### `save_version`
 
@@ -680,12 +681,12 @@ Build the playlist from consecutive sections, e.g. [{"name":"Intro","bars":4,"pa
 
 ### `update_clips`
 
-Edit playlist clips by id (ids are shown by get_project): move (startBar, track), resize (bars), trim the start (offsetBars), mute; audio clips also take gainDb, fadeInSteps/fadeOutSteps with fadeInShape/fadeOutShape, and rate (1 = original speed; project bpm ÷ loop bpm repitches a loop to the project tempo). Crossfade two audio clips on one track: overlap them, then give the earlier clip fadeOutSteps and the later clip fadeInSteps equal to the overlap, both shape log for different recordings (equal power) or linear between parts of one recording.
+Edit playlist clips by id (ids are shown by get_project): move (startBar, track), resize (bars), trim the start (offsetBars), mute; audio clips also take gainDb, fadeInSteps/fadeOutSteps with fadeInShape/fadeOutShape, and rate (1 = original speed; project bpm ÷ loop bpm repitches a loop to the project tempo). Audio clips also: slipBars (move the audio under the clip without moving the clip; +later in the source) and rollEdge + rollToBar (roll edit: move the boundary the clip shares with the audio clip adjacent at that edge, so one trims and the other extends; both are checked against the source length and fail with the allowed range). Times need not be whole ticks: audio clips keep 1/1024-tick precision, so a fractional bar value is honoured. Crossfade two audio clips on one track: overlap them, then give the earlier clip fadeOutSteps and the later clip fadeInSteps equal to the overlap, both shape log for different recordings (equal power) or linear between parts of one recording.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `projectId` | string |  | Project id. Defaults to the active project (the one open in the browser). |
-| `clips` | { clipId, startBar, bars, track, offsetBars, mute, gainDb, fadeInSteps, fadeOutSteps, fadeInShape, fadeOutShape, rate }[] | yes |  |
+| `clips` | { clipId, startBar, bars, track, offsetBars, slipBars, rollEdge, rollToBar, mute, gainDb, fadeInSteps, fadeOutSteps, fadeInShape, fadeOutShape, rate }[] | yes |  |
 
 ### `set_markers`
 
@@ -700,7 +701,7 @@ Markers name positions in the song (section starts like "Verse 1", "Hook", "Drop
 
 ### `remove_clips`
 
-Remove clips from the playlist. Filters combine (AND): clipIds, pattern, track, and a bar range (clips that START in bars fromBar..toBar, both inclusive). all=true removes every clip and cannot be combined with filters.
+Remove clips from the playlist (ripple=true also closes the gap). Filters combine (AND): clipIds, pattern, track, and a bar range (clips that START in bars fromBar..toBar, both inclusive). all=true removes every clip and cannot be combined with filters.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -711,6 +712,8 @@ Remove clips from the playlist. Filters combine (AND): clipIds, pattern, track, 
 | `fromBar` | integer |  | First bar of the range (inclusive) |
 | `toBar` | integer |  | Last bar of the range (inclusive) |
 | `all` | boolean |  |  |
+| `ripple` | boolean |  | Ripple delete: also close the gap. Clips after a removed one on the same track move left by the removed length (several removed clips count once where they overlap), and that track's volume/pan envelope points after the cut move with them (points inside the cut go; those on its edges meet at the cut). Without it the removed clips leave a gap. One undo step |
+| `rippleAllTracks` | boolean |  | With ripple: close the gap on every track (except the master comp track), not only the tracks the removed clips were on |
 
 ### `copy_bars`
 

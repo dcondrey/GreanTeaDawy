@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { TEMPLATES, PPQ, STEP, ticksPerBar, SPATIAL_EXPORTS, SPATIAL_EXPORT_IDS } from '@greanteadawy/core';
+import { TEMPLATES, PPQ, STEP, ticksPerBar, SPATIAL_EXPORTS, SPATIAL_EXPORT_IDS, formatTimecode, ticksToSamples } from '@greanteadawy/core';
 import { useStore } from '../state/store.js';
 import { api } from '../state/api.js';
 import { Icon } from './ui/Icon.jsx';
@@ -33,10 +33,17 @@ function exportFormatItems(info) {
   ];
 }
 
+const TIMEBASE_TIP = {
+  time: 'Audio timebase: time. A tempo change keeps recordings where they are in seconds (clips, sections and envelopes are re-timed). Click to switch to beats.',
+  beats: 'Audio timebase: beats. A tempo change keeps audio on its bars, so recordings drift in seconds. Click to switch to time (recordings keep their seconds).'
+};
+
 function TimeDisplay() {
   const project = useStore((s) => s.project);
   const tick = usePlayheadTick(30);
-  const t = tick ?? 0;
+  const fine = useStore((s) => s.fineTime === true);
+  const songStart = useStore((s) => s.songStart);
+  const t = tick ?? (fine ? songStart : 0);
   const bar = ticksPerBar(project);
   const b = Math.floor(t / bar);
   const beat = Math.floor((t - b * bar) / PPQ);
@@ -45,7 +52,9 @@ function TimeDisplay() {
   return (
     <div className="time-display" title="Song position (bar : beat : step)">
       <span className="time-main">{String(b + 1).padStart(3, ' ')}:{beat + 1}:{String(step + 1).padStart(2, '0')}</span>
-      <span className="time-sub">{Math.floor(secs / 60)}:{String(Math.floor(secs % 60)).padStart(2, '0')}</span>
+      {fine
+        ? <span className="time-fine" data-testid="time-fine" title="Fine time: min:sec.ms and the sample frame at 48 kHz">{formatTimecode(t, project.bpm)} · {ticksToSamples(t, project.bpm, 48000)}</span>
+        : <span className="time-sub">{Math.floor(secs / 60)}:{String(Math.floor(secs % 60)).padStart(2, '0')}</span>}
     </div>
   );
 }
@@ -185,6 +194,10 @@ export function Toolbar() {
             onChange={(v) => st.dispatch([{ type: 'project/update', patch: { bpm: v } }], { coalesce: 'bpm' })} />
           <span className="tempo-label">BPM</span>
         </div>
+        <button className="tbtn small text tb-timebase" aria-label="Audio timebase" title={TIMEBASE_TIP[project.audioTimebase] || TIMEBASE_TIP.beats}
+          onClick={() => st.dispatch([{ type: 'project/update', patch: { audioTimebase: project.audioTimebase === 'time' ? 'beats' : 'time' } }])}>
+          {project.audioTimebase === 'time' ? 'Audio: time' : 'Audio: beats'}
+        </button>
         <TapTempo />
         <button className={`tbtn metro ${metronome ? 'active' : ''}`} title="Metronome" onClick={st.toggleMetronome}><Icon name="metronome" /></button>
         <TimeDisplay />

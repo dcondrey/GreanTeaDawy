@@ -1,5 +1,5 @@
 // Studio status, projects, versions and undo.
-import { TEMPLATES, SCALES, summarizeProject, normalizeKey } from '@greanteadawy/core';
+import { TEMPLATES, SCALES, summarizeProject, normalizeKey, AUDIO_TIMEBASES } from '@greanteadawy/core';
 import { z, ok, projectIdArg, annotations as A } from '../util.js';
 
 export function registerProjectTools({ tool, backend, load, resolveProjectId }) {
@@ -120,7 +120,7 @@ export function registerProjectTools({ tool, backend, load, resolveProjectId }) 
 
   tool('update_project', {
     title: 'Update project settings',
-    description: 'Change tempo, swing, time signature, name or key/scale.',
+    description: 'Change tempo, swing, time signature, name, key/scale or the audio timebase (what a tempo change does to recordings).',
     inputSchema: {
       projectId: projectIdArg,
       name: z.string().min(1).max(100).optional(),
@@ -128,10 +128,14 @@ export function registerProjectTools({ tool, backend, load, resolveProjectId }) 
       swing: z.number().min(0).max(100).optional().describe('Swing 0–100: delays every 2nd 16th. MPC/Ableton swing % ≈ 50 + swing/4 (MPC 54% = 16, 58% = 32, 62% = 48, 66% ≈ triplet shuffle = 64; 100 = 75%, dotted). Typical: house 15–25, boom bap 40–55, lo-fi 50–65.'),
       timeSignature: z.string().regex(/^\d+\/\d+$/).optional().describe('e.g. "4/4", "3/4", "6/8"'),
       key: z.string().optional(),
-      scale: z.enum(Object.keys(SCALES)).optional()
+      scale: z.enum(Object.keys(SCALES)).optional(),
+      audioTimebase: z.enum(AUDIO_TIMEBASES).optional().describe(
+        "How a tempo change treats audio clips, master-track sections and track envelopes. 'time' (new projects): recordings keep their place, length and source position in SECONDS, " +
+        "so a vocal stays in sync with itself when you change bpm (the grid moves under it). 'beats' (projects made before this setting): audio stays on its bars and bar-relative length, so it shifts in seconds. " +
+        'Switching does not move anything by itself; it only changes what the next bpm change does. Pattern clips and notes always follow the grid.')
     },
     annotations: A.edit
-  }, async ({ projectId, name, bpm, swing, timeSignature, key, scale }) => {
+  }, async ({ projectId, name, bpm, swing, timeSignature, key, scale, audioTimebase }) => {
     const id = await resolveProjectId(projectId);
     const patch = {};
     if (name !== undefined) patch.name = name;
@@ -140,9 +144,10 @@ export function registerProjectTools({ tool, backend, load, resolveProjectId }) 
     if (timeSignature) patch.timeSig = timeSignature.split('/').map(Number);
     if (key) patch.key = key;
     if (scale) patch.scale = scale;
+    if (audioTimebase) patch.audioTimebase = audioTimebase;
     if (!Object.keys(patch).length) throw new Error('Nothing to change');
     const p = await backend.applyOps(id, [{ type: 'project/update', patch }]);
-    return ok(`Project "${p.name}": ${p.bpm} BPM, ${p.timeSig.join('/')}, swing ${Math.round(p.swing * 100)}%, key ${p.key} ${p.scale}.`);
+    return ok(`Project "${p.name}": ${p.bpm} BPM, ${p.timeSig.join('/')}, swing ${Math.round(p.swing * 100)}%, key ${p.key} ${p.scale}, audio timebase ${p.audioTimebase}.`);
   });
 
   // ---------------------------------------------------------------- versions & undo

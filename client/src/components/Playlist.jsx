@@ -4,7 +4,8 @@ import {
   envelopeValueAt, formatEnvelopeValue, dbToEnvelope, envelopeDb, panToEnvelope, envelopePan,
   FADE_SHAPES, FADE_SHAPE_LABELS, FADE_FRACTIONS, fadeGain, clipFadeLengths, resolveOverlaps, crossfadesOf,
   compTrackIndex, compOps, newMasterTrackOps, sectionSource, MAX_TRACKS, crossfadeAcross, trimAcross, centredCrossfade,
-  envelopesWithClips, MAX_ENVELOPE_POINTS
+  envelopesWithClips, MAX_ENVELOPE_POINTS, fineTick, rippleDelete, rollEdit, slipClip, adjacentAudio, envelopeEdgePoints,
+  copyClipSettings, pasteClipSettings, audioRoomTicks, formatTimecode, ticksToSamples
 } from '@greanteadawy/core';
 import { useStore } from '../state/store.js';
 import { Window } from './ui/Window.jsx';
@@ -57,6 +58,8 @@ const SLICE_TIP = 'Timeslice (W): drag across tracks to select a stretch of time
 const ENV_WITH_CLIPS_TIP = 'Move envelope points with clips (Alt+E): when on, an audio clip you move or duplicate takes the ' +
   'volume and pan points under it along, so its curve stays exactly as it was, and the rest of each envelope stays put. ' +
   'Off: clips move on their own.';
+const FINE_TIP = 'Fine time: positions, trims and fades land on any 1/1024 tick instead of the Snap grid, you can zoom in much further, ' +
+  'and a readout shows the selected clip as min:sec.ms and sample frames. Turn it off for the musical grid again.';
 const COMP_ONLY = 'The master track plays stretches of other tracks: select one with the Timeslice tool (W) and drag it here';
 /** A take's colour on the master track when its own track has none: neighbouring tracks get distinct hues. */
 const takeColor = (i) => `hsl(${(i * 67) % 360} 45% 58%)`;
@@ -241,6 +244,8 @@ export function Playlist() {
   const loopRegion = useStore((s) => s.loopRegion);
   const overlapMode = useStore((s) => s.overlapMode);
   const envWithClips = useStore((s) => s.envWithClips);
+  const fine = useStore((s) => s.fineTime === true); // fine time: free positioning at 1/1024 tick, with a precise readout
+  const clipSettings = useStore((s) => s.clipSettings); // what Copy clip settings took
   const st = useStore.getState();
   const [tool, setTool] = useState('draw');
   const scrollRef = useRef(null);
@@ -281,7 +286,8 @@ export function Playlist() {
     return top;
   }, [tracks, trackH, open]);
   const gridH = rowTop[tracks.length];
-  const snapT = Math.max(snapTicks(snap, project), STEP);
+  const snapT = fine ? 1 : Math.max(snapTicks(snap, project), STEP);
+  const maxZoom = fine ? 8 : 2;
   const clips = preview ? project.playlist.clips.map((c) => preview.get(c.id) || c).concat([...preview.values()].filter((c) => c.__new)) : project.playlist.clips;
   const xfades = crossfadesOf(clips);
 
@@ -307,8 +313,10 @@ export function Playlist() {
     const lane = k >= 0 && open.has(tracks[track]?.id) ? TRACK_ENVELOPE_PARAMS[Math.min(k, TRACK_ENVELOPE_PARAMS.length - 1)] : null;
     return { x, y, tick: Math.max(0, x / ppt), track, lane };
   };
-  const snapDown = (t) => Math.floor(t / snapT) * snapT;
-  const snapRound = (t) => Math.round(t / snapT) * snapT;
+  const snapDown = (t) => (fine ? fineTick(t) : Math.floor(t / snapT) * snapT);
+  const snapRound = (t) => (fine ? fineTick(t) : Math.round(t / snapT) * snapT);
+  /** An off-grid time (Alt held): whole ticks, or fine ticks in fine mode, so audio never loses its sub-tick position. */
+  const free = (t) => (fine ? fineTick(t) : Math.round(t));
   const hitClip = (p) => {
     for (let i = clips.length - 1; i >= 0; i--) {
       const c = clips[i];
@@ -336,7 +344,7 @@ export function Playlist() {
   const audioRoom = (c) => {
     if (c.kind !== 'audio') return Infinity;
     const secs = useStore.getState().samples.find((x) => x.id === c.refId)?.duration;
-    return secs ? Math.max(0, Math.floor((secs * (project.bpm / 60) * PPQ) / (c.rate || 1)) - c.offset - c.length) : 0;
+    return secs ? audioRoomTicks(c, secs, project.bpm) : 0;
   };
   // Soundtrack Pro's transition points: sections on the master track meeting at a hard cut (one ends where the next starts)
   const points = [];
@@ -346,6 +354,54 @@ export function Playlist() {
   }
 
   const removeClips = (ids) => ids.length && st.dispatch([{ type: 'clip/remove', ids }]);
+  /** Ripple delete: remove the clips and close the gap (their tracks, or every track), envelope points included; one undo. */
+  const rippleClips = (ids, allTracks = false) => {
+    const r = rippleDelete(project, ids, { allTracks });
+    if (!r.ops.length) return;
+    st.dispatch(r.ops);
+    setSelected(new Set());
+    st.toast(`Ripple deleted ${r.removed} clip${r.removed === 1 ? '' : 's'}: ${r.shifted} later clip${r.shifted === 1 ? '' : 's'} moved left${allTracks ? ' on every track' : ''}`, 'info');
+  };
+  const dbOf = (c) => Math.round(20 * Math.log10(Math.max(1e-4, c.gain ?? 1)) * 10) / 10;
+  const gainOf = (db) => Math.pow(10, Math.max(-60, Math.min(12, db)) / 20);
+  /** Clip gain of the clips (dB: absolute, or `by` added to each one's own). */
+  const setGain = (list, db, by = false) => {
+    const patches = list.filter(hasFades).map((c) => ({ id: c.id, gain: gainOf(by ? 20 * Math.log10(Math.max(1e-4, c.gain ?? 1)) + db : db) }));
+    if (patches.length) st.dispatch([{ type: 'clip/update', clips: patches }], { coalesce: 'clip-gain' });
+  };
+  /** Shift+E: envelope points at the edges of the selected clips (or the Timeslice selection), on the curve as it is. */
+  const edgePoints = () => {
+    const spans = slice
+      ? Array.from({ length: slice.r1 - slice.r0 + 1 }, (_, k) => ({ track: slice.r0 + k, from: slice.t0, to: slice.t1 }))
+      : project.playlist.clips.filter((c) => selected.has(c.id) && hasFades(c)).map((c) => ({ track: c.track, from: c.start, to: c.start + c.length }));
+    if (!spans.length) { st.toast('Select an audio clip (or a Timeslice selection) first: Shift+E adds envelope points at its edges', 'info'); return; }
+    const shown = (s) => open.has(tracks[s.track]?.id);
+    try {
+      const a = envelopeEdgePoints(tracks, spans.filter(shown), ['volume', 'pan']);
+      const b = envelopeEdgePoints(tracks, spans.filter((s) => !shown(s)), ['volume']);
+      const ops = [...a.ops, ...b.ops];
+      if (!ops.length) { st.toast('Those edges already have envelope points', 'info'); return; }
+      st.dispatch(ops);
+      const lanes = new Set(spans.map((s) => tracks[s.track]?.id).filter(Boolean));
+      setOpen((cur) => new Set([...cur, ...lanes]));
+      const first = [...a.edges, ...b.edges].find((x) => x.param === 'volume');
+      if (first) {
+        const idx = new Set(first.points.map((q, k) => (first.ts.includes(q.t) ? k : -1)).filter((k) => k >= 0));
+        setEnvSel({ track: first.track, param: 'volume', idx, anchor: Math.min(...idx) });
+      }
+      st.toast('Envelope points added at the edges: drag the two inner ones to raise or lower the phrase', 'info');
+    } catch (err) {
+      st.toast(err.message, 'error');
+    }
+  };
+  const copySettings = (c) => {
+    const settings = copyClipSettings(c);
+    if (settings) { useStore.setState({ clipSettings: settings }); st.toast('Clip settings copied (gain, fades, shapes)', 'info'); }
+  };
+  const pasteSettings = (list) => {
+    const patches = pasteClipSettings(clipSettings, list, { locked: xfSides });
+    if (patches.length) st.dispatch([{ type: 'clip/update', clips: patches }]);
+  };
   // ---- envelope rows
   const laneTop = (track, param) => rowTop[track] + trackH + TRACK_ENVELOPE_PARAMS.indexOf(param) * LANE_H;
   const envY = (track, param, v) => laneTop(track, param) + ENV_PAD + laneFrac(param, v) * (LANE_H - 2 * ENV_PAD);
@@ -376,7 +432,7 @@ export function Playlist() {
   if (envWithClips && !envPreview) for (const c of clips) if (selected.has(c.id) && hasFades(c)) withClip.set(c.track, [...(withClip.get(c.track) || []), [c.start, c.start + c.length]]);
   const goesWithClip = (track, t) => withClip.get(track)?.some(([s, e]) => t >= s && t <= e);
   const setEnvelope = (track, param, points) => st.dispatch([{ type: 'track/update', index: track, patch: { envelopes: { [param]: points } } }]);
-  const envTick = (e, tick) => Math.max(0, Math.round(e.altKey ? tick : snapRound(tick)));
+  const envTick = (e, tick) => Math.max(0, free(e.altKey ? tick : snapRound(tick)));
   /** The point nearest the pointer within ENV_HIT px, or -1. */
   const envHit = (track, param, p) => {
     let best = -1;
@@ -586,7 +642,7 @@ export function Playlist() {
   const fadePatches = (list, side, lengthOf) => list.map((c) => {
     const key = side === 'in' ? 'fadeIn' : 'fadeOut';
     const now = clipFadeLengths(c);
-    const len = Math.max(0, Math.min(c.length - now[side === 'in' ? 'fadeOut' : 'fadeIn'], Math.round(lengthOf(c))));
+    const len = Math.max(0, Math.min(c.length - now[side === 'in' ? 'fadeOut' : 'fadeIn'], free(lengthOf(c))));
     return { id: c.id, [key]: len, ...(!now[key] && len > 0 && { [`${key}Shape`]: NEW_FADE_SHAPE }) };
   });
   /** The Fade Selector's choices for one fade of a clip: its four shapes, its length, removing it. */
@@ -619,10 +675,13 @@ export function Playlist() {
     } },
     c.kind === 'automation' && { label: 'Edit automation', onClick: () => { useStore.setState({ selectedAutomationId: c.refId }); st.openWindow('automation'); } },
     hasFades(c) && { label: `Clip gain… (${gainLabel(c)})`, onClick: async () => {
-      const v = await st.prompt({ title: 'Clip gain', label: 'Gain in dB (0 = as recorded)', value: String(Math.round(20 * Math.log10(Math.max(1e-4, c.gain ?? 1)) * 10) / 10) });
+      const group = selected.has(c.id) ? project.playlist.clips.filter((x) => selected.has(x.id)) : [c];
+      const v = await st.prompt({ title: group.length > 1 ? `Clip gain of ${group.length} clips` : 'Clip gain', label: 'Gain in dB (0 = as recorded; Alt+Up/Down nudges the selection)', value: String(dbOf(c)) });
       const db = Number(v);
-      if (v !== null && Number.isFinite(db)) st.dispatch([{ type: 'clip/update', id: c.id, patch: { gain: Math.pow(10, Math.max(-60, Math.min(12, db)) / 20) } }]);
+      if (v !== null && v.trim() !== '' && Number.isFinite(db)) setGain(group, db);
     } },
+    hasFades(c) && { label: 'Copy clip settings', onClick: () => copySettings(c) },
+    hasFades(c) && clipSettings && { label: 'Paste clip settings', onClick: () => pasteSettings(selected.has(c.id) ? project.playlist.clips.filter((x) => selected.has(x.id)) : [c]) },
     hasFades(c) && { label: 'Fade in', submenu: fadeItems(c, 'in') },
     hasFades(c) && { label: 'Fade out', submenu: fadeItems(c, 'out') },
     c.kind === 'audio' && ((c.rate ?? 1) !== 1 || tempoOf(c.refId)) && { label: (c.rate ?? 1) === 1 ? `Fit to ${project.bpm} BPM (repitch from ${tempoOf(c.refId)})` : 'Original speed', onClick: () => {
@@ -635,7 +694,9 @@ export function Playlist() {
     c.kind !== 'section' && { label: 'Duplicate after', onClick: () => st.dispatch([
       { type: 'clip/add', clips: [{ ...c, id: uid('clip'), start: c.start + c.length }] }, ...envelopeOps(carriedEnvelopes([c], c.length, 0, true))
     ]) },
-    { label: 'Delete', danger: true, onClick: () => removeClips(selected.has(c.id) ? [...selected] : [c.id]) }
+    { label: 'Delete', danger: true, onClick: () => removeClips(selected.has(c.id) ? [...selected] : [c.id]) },
+    { label: 'Ripple delete (close the gap, Shift+Del)', danger: true, onClick: () => rippleClips(selected.has(c.id) ? [...selected] : [c.id]) },
+    { label: 'Ripple delete on all tracks (Ctrl+Shift+Del)', danger: true, onClick: () => rippleClips(selected.has(c.id) ? [...selected] : [c.id], true) }
   ].filter(Boolean));
 
   // ---- comping: the Timeslice selection onto the master track
@@ -719,7 +780,7 @@ export function Playlist() {
       if (inSlice(p)) drag.current = { mode: 'sliceTake', start: p, from: p.track, moved: false };
       else {
         setSlice(null);
-        drag.current = { mode: 'slice', start: p, t: e.altKey ? Math.round(p.tick) : snapRound(p.tick), moved: false };
+        drag.current = { mode: 'slice', start: p, t: e.altKey ? free(p.tick) : snapRound(p.tick), moved: false };
       }
       return;
     }
@@ -752,6 +813,20 @@ export function Playlist() {
       const x1 = (c.start + c.length) * ppt;
       const edge = Math.min(8, (x1 - x0) / 3);
       const mode = p.x > x1 - edge ? 'resize' : p.x < x0 + edge && c.kind !== 'automation' ? 'trim' : 'move';
+      if (c.kind === 'audio' && !(e.ctrlKey || e.metaKey)) {
+        // Alt+drag in a clip: slip its audio under it. Shift+drag on an edge it shares with another audio clip: roll that edge
+        if (e.altKey && mode === 'move') {
+          setSelected(new Set([c.id]));
+          drag.current = { mode: 'slip', start: p, anchor: c, moved: false };
+          return;
+        }
+        const next = e.shiftKey && mode !== 'move' ? adjacentAudio(project.playlist.clips, c, mode === 'resize' ? 'end' : 'start') : null;
+        if (next) {
+          setSelected(new Set([c.id, next.id]));
+          drag.current = { mode: 'roll', left: mode === 'resize' ? c : next, right: mode === 'resize' ? next : c, start: p, moved: false };
+          return;
+        }
+      }
       let sel = selected;
       if (e.ctrlKey || e.metaKey) {
         sel = new Set(selected);
@@ -787,7 +862,7 @@ export function Playlist() {
     if (p.track === comp) { st.toast(COMP_ONLY, 'info'); return null; }
     const pat = project.patterns.find((x) => x.id === selectedPatternId);
     if (!pat) return null;
-    const clip = { id: uid('clip'), kind: 'pattern', refId: pat.id, track: p.track, start: snapDown(p.tick), length: patternLength(project, pat), offset: 0, mute: false };
+    const clip = { id: uid('clip'), kind: 'pattern', refId: pat.id, track: p.track, start: fine ? Math.floor(p.tick) : snapDown(p.tick), length: patternLength(project, pat), offset: 0, mute: false };
     st.dispatch([{ type: 'clip/add', clips: [clip] }], { coalesce: key });
     setSelected(new Set([clip.id]));
     return clip;
@@ -820,7 +895,7 @@ export function Playlist() {
     if (d.mode === 'slice') {
       if (!d.moved && Math.abs(p.x - d.start.x) < 3) return;
       d.moved = true;
-      const t = Math.max(0, e.altKey ? Math.round(p.tick) : snapRound(p.tick));
+      const t = Math.max(0, e.altKey ? free(p.tick) : snapRound(p.tick));
       setSlice(t === d.t ? null : { t0: Math.min(d.t, t), t1: Math.max(d.t, t), r0: Math.min(d.start.track, p.track), r1: Math.max(d.start.track, p.track) });
       return;
     }
@@ -835,7 +910,7 @@ export function Playlist() {
       if (!d.moved && Math.abs(p.x - d.start.x) < 2) return;
       d.moved = true;
       const { a, b } = d.tp;
-      d.patches = centredCrossfade(a, b, 2 * Math.round(Math.abs(p.tick - b.start)), { shape: NEW_FADE_SHAPE, room: audioRoom });
+      d.patches = centredCrossfade(a, b, 2 * free(Math.abs(p.tick - b.start)), { shape: NEW_FADE_SHAPE, room: audioRoom });
       setPreview(new Map(d.patches.map(({ id, ...q }) => [id, { ...(id === a.id ? a : b), ...q }])));
       return;
     }
@@ -852,7 +927,7 @@ export function Playlist() {
       if (!d.moved && Math.abs(p.x - d.start.x) < 2) return;
       d.moved = true;
       const { x } = d;
-      const t = e.altKey ? Math.round(p.tick) : snapRound(p.tick);
+      const t = e.altKey ? free(p.tick) : snapRound(p.tick);
       // the right clip can start no earlier than its audio (start - offset), nor before the left clip; the left one must end before the right one
       const lMin = Math.max(x.right.start - x.right.offset, x.left.start + 1);
       const rMax = x.right.start + x.right.length - 1;
@@ -861,13 +936,30 @@ export function Playlist() {
       if (d.part === 'left') l = Math.max(lMin, Math.min(x.end - 1, t));
       else if (d.part === 'right') r = Math.max(x.start + 1, Math.min(rMax, t));
       else {
-        const dt = e.altKey ? Math.round(p.tick - d.start.tick) : snapRound(x.start + p.tick - d.start.tick) - x.start;
+        const dt = e.altKey ? free(p.tick - d.start.tick) : snapRound(x.start + p.tick - d.start.tick) - x.start;
         const k = Math.max(lMin - x.start, Math.min(rMax - x.end, dt));
         l += k;
         r += k;
       }
       d.result = xfadeClips(x, l, r);
       setPreview(new Map(d.result.map((c) => [c.id, c])));
+      return;
+    }
+    if (d.mode === 'roll') {
+      if (!d.moved && Math.abs(p.x - d.start.x) < 2) return;
+      d.moved = true;
+      const r = rollEdit(d.left, d.right, snapRound(p.tick), { room: audioRoom });
+      d.patches = r.patches;
+      setPreview(new Map(r.patches.map(({ id, ...q }) => [id, { ...(id === d.left.id ? d.left : d.right), ...q }])));
+      return;
+    }
+    if (d.mode === 'slip') {
+      if (!d.moved && Math.abs(p.x - d.start.x) < 2) return;
+      d.moved = true;
+      // dragging the audio right plays the source earlier: the offset goes down
+      const s = slipClip(d.anchor, -free(p.tick - d.start.tick), { room: audioRoom });
+      d.patches = [{ id: s.id, offset: s.offset }];
+      setPreview(new Map([[s.id, { ...d.anchor, offset: s.offset }]]));
       return;
     }
     if (d.mode === 'env') {
@@ -980,6 +1072,11 @@ export function Playlist() {
       setXfDrag(null);
       return;
     }
+    if (d.mode === 'roll' || d.mode === 'slip') {
+      if (d.moved && d.patches?.length && e?.type !== 'pointercancel') st.dispatch([{ type: 'clip/update', clips: d.patches }]);
+      setPreview(null);
+      return;
+    }
     if (d.mode === 'env') {
       if (d.moved && e?.type !== 'pointercancel') setEnvelope(d.track, d.param, d.points);
       setEnvDrag(null);
@@ -1089,14 +1186,27 @@ export function Playlist() {
       // Fade In to Playhead / Fade Out from Playhead (Soundtrack Pro's Option-D / Option-G): the selected audio clips
       // under the playhead (the song position while playing, else the start marker), or every one there if none is selected
       e.preventDefault();
-      const at = Math.round((useStore.getState().mode === 'song' ? getPlayheadTick() : null) ?? songStart);
+      const at = free((useStore.getState().mode === 'song' ? getPlayheadTick() : null) ?? songStart);
       const under = project.playlist.clips.filter((c) => hasFades(c) && c.start < at && at < c.start + c.length && (!selected.size || selected.has(c.id)));
       const side = e.code === 'KeyD' ? 'in' : 'out';
       const list = fadePatches(under, side, (c) => (side === 'in' ? at - c.start : c.start + c.length - at));
       if (list.length) st.dispatch([{ type: 'clip/update', clips: list }]);
       return;
     }
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeClips([...selected]); setSelected(new Set()); }
+    if (e.code === 'KeyE' && e.shiftKey && !mod && !e.altKey) { e.preventDefault(); edgePoints(); return; }
+    if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && selected.size) {
+      // Alt+Up/Down: clip gain of the selected audio clips, 1 dB at a time (Shift: 0.1 dB)
+      e.preventDefault();
+      setGain(project.playlist.clips.filter((c) => selected.has(c.id)), (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.1 : 1), true);
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      // Shift+Delete closes the gap (ripple); Ctrl/Cmd+Shift+Delete on every track; plain Delete leaves it
+      if (e.shiftKey) rippleClips([...selected], mod);
+      else removeClips([...selected]);
+      setSelected(new Set());
+    }
     if (mod && e.code === 'KeyA') { e.preventDefault(); setSelected(new Set(project.playlist.clips.map((c) => c.id))); }
     if (mod && e.code === 'KeyD') {
       e.preventDefault();
@@ -1161,6 +1271,13 @@ export function Playlist() {
     }
   };
 
+  // fine mode's readout: the first selected clip (as it is while dragged) or the Timeslice selection, as min:sec.ms and sample frames
+  const rc = fine ? clips.find((c) => selected.has(c.id)) : null;
+  const at48 = (t) => ticksToSamples(t, project.bpm, 48000);
+  const readout = !fine ? null : rc
+    ? `start ${formatTimecode(rc.start, project.bpm)} (${at48(rc.start)} smp) · len ${formatTimecode(rc.length, project.bpm)} (${at48(rc.length)}) · src ${formatTimecode(rc.offset, project.bpm)}`
+    : slice ? `selection ${formatTimecode(slice.t0, project.bpm)} - ${formatTimecode(slice.t1, project.bpm)} (${formatTimecode(slice.t1 - slice.t0, project.bpm)})` : null;
+
   const toolBtn = (t, icon, title) => (
     <button className={`tbtn small ${tool === t ? 'active' : ''}`} title={title} onClick={() => setTool(t)}><Icon name={icon} size={14} /></button>
   );
@@ -1182,7 +1299,11 @@ export function Playlist() {
       <button className="tbtn small" title="New pattern" onClick={() => newPattern()}><Icon name="plus" size={13} /></button>
       <span className="sep" />
       <Icon name="magnet" size={13} />
-      <Select value={snap} onChange={(v) => st.setPref('snap', v)} title="Snap" options={SNAP_OPTIONS.filter((o) => o.ticks >= STEP).map((o) => ({ value: o.value, label: o.label }))} />
+      <Select value={snap} onChange={(v) => st.setPref('snap', v)} title={fine ? 'Snap (off while Fine is on)' : 'Snap'} className={fine ? 'dim' : ''}
+        options={SNAP_OPTIONS.filter((o) => o.ticks >= STEP).map((o) => ({ value: o.value, label: o.label }))} />
+      <button className={`tbtn small text ${fine ? 'active' : ''}`} aria-pressed={fine} aria-label="Fine time" title={FINE_TIP}
+        onClick={() => st.setPref('fineTime', !fine)}>Fine</button>
+      {fine && readout && <span className="pl-readout" data-testid="pl-readout" title="Start, length and source position of the selected clip (hh:mm:ss.mmm; samples at 48 kHz)">{readout}</span>}
       <span className="sep" />
       <span className="label" title={OVERLAP_TIP}>Overlap</span>
       <Select value={overlapMode} onChange={(v) => st.setPref('overlapMode', v)} title={OVERLAP_TIP} options={OVERLAP_OPTIONS} />
@@ -1190,7 +1311,7 @@ export function Playlist() {
       <AutomationCreateMenu />
       <button className="tbtn small" title="Add 4 tracks" onClick={() => st.dispatch([{ type: 'track/add', count: 4 }])}><Icon name="plus" size={13} /></button>
       <button className="tbtn small" title="Zoom out" onClick={() => setPpt((z) => Math.max(0.03, z / 1.4))}><Icon name="zoomOut" size={14} /></button>
-      <button className="tbtn small" title="Zoom in" onClick={() => setPpt((z) => Math.min(2, z * 1.4))}><Icon name="zoomIn" size={14} /></button>
+      <button className="tbtn small" title="Zoom in" onClick={() => setPpt((z) => Math.min(maxZoom, z * 1.4))}><Icon name="zoomIn" size={14} /></button>
       <button className="tbtn small text" title="Track height" onClick={() => setTrackH((h) => (h >= 72 ? 28 : h + 14))}>↕</button>
       <button className="tbtn small text" title="Add a marker (section name) at the song start position" onClick={async () => {
         const at = Math.round(songStart / bar) * bar;
@@ -1208,7 +1329,7 @@ export function Playlist() {
   return (
     <Window name="playlist" title={`Playlist — ${project.name}`} icon="playlist" toolbar={toolbar} minW={480} minH={200} className="playlist">
       <div className="pl-scroll" ref={scrollRef} onWheel={(e) => {
-        if (e.ctrlKey) { e.preventDefault(); setPpt((z) => Math.max(0.03, Math.min(2, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))); }
+        if (e.ctrlKey) { e.preventDefault(); setPpt((z) => Math.max(0.03, Math.min(maxZoom, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))); }
       }}>
         <div className="pl-inner" style={{ width: HEADW + gridW, height: RULER + gridH }}>
           <div className="pl-ruler" style={{ width: HEADW + gridW }} onPointerDown={onRulerDown} onPointerMove={onRulerMove} onPointerUp={onRulerUp} onContextMenu={(e) => e.preventDefault()}
@@ -1299,6 +1420,7 @@ export function Playlist() {
                   <div key={c.id} data-clip={c.id} className={`clip ${c.kind} ${selected.has(c.id) ? 'sel' : ''} ${c.mute || tracks[c.track]?.mute ? 'muted' : ''}`}
                     style={{ left: c.start * ppt, top: (rowTop[c.track] ?? 0) + 1, width: Math.max(4, c.length * ppt - 1), height: trackH - 2, '--clip-color': clipColor(c) }}>
                     <div className="clip-title">{clipLabel(c)}</div>
+                    {hasFades(c) && Math.abs(dbOf(c)) >= 0.1 && <div className="clip-gain" data-gain={c.id} title="Clip gain (right-click for a value, Alt+Up/Down nudges)">{gainLabel(c)}</div>}
                     {hasFades(c) && <FadeHandles clip={c} ppt={ppt} hot={fadeDrag?.id === c.id ? fadeDrag.side : hoverFade?.startsWith(`${c.id}:`) ? hoverFade.slice(c.id.length + 1) : null} hide={xfSides(c)} />}
                     <div className="clip-body">
                       {pattern && <PatternPreview pattern={pattern} project={project} clip={c} id={`pp_${c.id}`} />}

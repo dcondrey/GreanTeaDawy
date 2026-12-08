@@ -2,7 +2,7 @@
 import {
   STEP, PPQ, ticksPerBar, uid, findChannel, findPattern, findAutomation, patternLength, songLength, MAX_TRACKS,
   dbToEnvelope, panToEnvelope, formatEnvelopeValue, ENVELOPE_DB_MIN, ENVELOPE_DB_MAX, MAX_ENVELOPE_POINTS,
-  FADE_SHAPES, FADE_SHAPE_HINT, compTrackIndex, compOps, newMasterTrackOps
+  FADE_SHAPES, FADE_SHAPE_HINT, compTrackIndex, compOps, newMasterTrackOps, rippleDelete, rollEdit, slipClip, adjacentAudio, audioRoomTicks
 } from '@greanteadawy/core';
 import { z, ok, projectIdArg, annotations as A, pickTrack, findEffect, barsOf } from '../util.js';
 import { requirePlugin } from './plugins.js';
@@ -96,6 +96,8 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
   tool('update_clips', {
     title: 'Move / resize clips',
     description: 'Edit playlist clips by id (ids are shown by get_project): move (startBar, track), resize (bars), trim the start (offsetBars), mute; audio clips also take gainDb, fadeInSteps/fadeOutSteps with fadeInShape/fadeOutShape, and rate (1 = original speed; project bpm ÷ loop bpm repitches a loop to the project tempo). ' +
+      'Audio clips also: slipBars (move the audio under the clip without moving the clip; +later in the source) and rollEdge + rollToBar (roll edit: move the boundary the clip shares with the audio clip adjacent at that edge, so one trims and the other extends; both are checked against the source length and fail with the allowed range). ' +
+      'Times need not be whole ticks: audio clips keep 1/1024-tick precision, so a fractional bar value is honoured. ' +
       'Crossfade two audio clips on one track: overlap them, then give the earlier clip fadeOutSteps and the later clip fadeInSteps equal to the overlap, both shape log for different recordings (equal power) or linear between parts of one recording.',
     inputSchema: {
       projectId: projectIdArg,
@@ -105,6 +107,9 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
         bars: z.number().positive().optional(),
         track: z.number().int().min(1).max(MAX_TRACKS).optional(),
         offsetBars: z.number().min(0).optional().describe('Start playing this far into the pattern/audio'),
+        slipBars: z.number().optional().describe('Audio clips: slip. Move the audio under the clip by this many bars without moving the clip: positive plays the source later (the sound moves left under the clip), negative earlier. Held to 0 and the end of the source; out of range is an error that names the allowed range. Not with offsetBars'),
+        rollEdge: z.enum(['start', 'end']).optional().describe("Audio clips: roll edit. 'end' moves the boundary between this clip and the audio clip that starts where it ends, 'start' the one with the clip that ends where it starts. Needs rollToBar"),
+        rollToBar: z.number().min(1).optional().describe('Audio clips: where the rolled boundary goes (bar, 1 = song start, fractions allowed). Needs rollEdge; use it alone in the entry'),
         mute: z.boolean().optional(),
         gainDb: z.number().min(-60).max(12).optional().describe('Audio clips: clip gain in dB'),
         fadeInSteps: z.number().min(0).optional().describe('Audio clips: fade-in length in steps'),
@@ -125,16 +130,61 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
     const audioOnly = clips.filter((c) => (['gainDb', 'fadeInSteps', 'fadeOutSteps', 'fadeInShape', 'fadeOutShape'].some((k) => c[k] !== undefined) && !['audio', 'section'].includes(kindOf(c.clipId)))
       || (c.rate !== undefined && kindOf(c.clipId) !== 'audio'));
     if (audioOnly.length) throw new Error(`gainDb and fades apply to audio clips and master track sections, rate only to audio clips (not ${audioOnly.map((c) => c.clipId).slice(0, 3).join(', ')})`);
+    // slip and roll need the source length (to hold the audio inside the file); validate all of it before anything is applied
+    const byId = new Map(p.playlist.clips.map((x) => [x.id, x]));
+    const durations = new Map();
+    const roomOf = async (clip) => {
+      if (!durations.has(clip.refId)) durations.set(clip.refId, (await backend.getSample(clip.refId).catch(() => null))?.duration);
+      return audioRoomTicks(clip, durations.get(clip.refId), p.bpm);
+    };
+    const rooms = new Map();
+    const fmtBar = (t) => Math.round((t / bar + 1) * 1000) / 1000;
+    const extra = [];
+    const notes = [];
+    for (const c of clips) {
+      const clip = byId.get(c.clipId);
+      const wantsSlip = c.slipBars !== undefined;
+      const wantsRoll = c.rollEdge !== undefined || c.rollToBar !== undefined;
+      if (!wantsSlip && !wantsRoll) continue;
+      if (clip.kind !== 'audio') throw new Error(`slipBars and rollEdge apply to audio clips (${c.clipId} is a ${clip.kind} clip)`);
+      if (wantsSlip && wantsRoll) throw new Error(`${c.clipId}: slipBars and rollEdge/rollToBar are separate edits: send them as two entries`);
+      rooms.set(clip.id, await roomOf(clip));
+      if (wantsSlip) {
+        if (c.offsetBars !== undefined) throw new Error(`${c.clipId}: slipBars moves the offset by itself; leave out offsetBars`);
+        const by = c.slipBars * bar;
+        const r = slipClip(clip, by, { room: () => rooms.get(clip.id) });
+        if (Math.abs(r.by - by) > 1 / 2048) {
+          const lo = Math.round((-clip.offset / bar) * 1e4) / 1e4;
+          const hi = Number.isFinite(rooms.get(clip.id)) ? ` to ${Math.round((rooms.get(clip.id) / bar) * 1e4) / 1e4}` : ' upwards (source length unknown)';
+          throw new Error(`${c.clipId}: slipBars ${c.slipBars} would move the audio outside its source; allowed ${lo}${hi} bars`);
+        }
+        extra.push({ id: clip.id, offset: r.offset });
+        notes.push(`slipped ${c.clipId} by ${c.slipBars} bar(s) (source position now ${Math.round((r.offset / bar) * 1e4) / 1e4} bars in)`);
+      } else {
+        if (c.rollEdge === undefined || c.rollToBar === undefined) throw new Error(`${c.clipId}: rollEdge and rollToBar go together`);
+        if (['startBar', 'bars', 'offsetBars', 'track'].some((k) => c[k] !== undefined)) throw new Error(`${c.clipId}: a roll edit moves the boundary only; send other changes in another entry`);
+        const other = adjacentAudio(p.playlist.clips, clip, c.rollEdge);
+        if (!other) throw new Error(`${c.clipId} has no audio clip meeting it at its ${c.rollEdge} on the same track: a roll edit needs two clips that touch`);
+        rooms.set(other.id, await roomOf(other));
+        const [left, right] = c.rollEdge === 'end' ? [clip, other] : [other, clip];
+        const want = (c.rollToBar - 1) * bar;
+        const r = rollEdit(left, right, want, { room: (x) => rooms.get(x.id) ?? Infinity });
+        if (Math.abs(r.x - want) > 1 / 2048) throw new Error(`${c.clipId}: the boundary can only move between bar ${fmtBar(r.min)} and ${fmtBar(r.max)} (the clips' audio and 1 tick of each clip)`);
+        extra.push(...r.patches);
+        notes.push(`rolled the boundary of ${left.id} | ${right.id} to bar ${fmtBar(r.x)}`);
+      }
+    }
     const upd = clips.map((c) => ({
       id: c.clipId,
-      ...(c.startBar !== undefined && { start: Math.round((c.startBar - 1) * bar) }),
-      ...(c.bars !== undefined && { length: Math.max(1, Math.round(c.bars * bar)) }),
+      // no rounding here: the op keeps audio clips on 1/1024 ticks and rounds the other kinds to whole ticks
+      ...(c.startBar !== undefined && { start: (c.startBar - 1) * bar }),
+      ...(c.bars !== undefined && { length: c.bars * bar }),
       ...(c.track !== undefined && { track: c.track - 1 }),
-      ...(c.offsetBars !== undefined && { offset: Math.round(c.offsetBars * bar) }),
+      ...(c.offsetBars !== undefined && { offset: c.offsetBars * bar }),
       ...(c.mute !== undefined && { mute: c.mute }),
       ...(c.gainDb !== undefined && { gain: Math.pow(10, c.gainDb / 20) }),
-      ...(c.fadeInSteps !== undefined && { fadeIn: Math.round(c.fadeInSteps * STEP) }),
-      ...(c.fadeOutSteps !== undefined && { fadeOut: Math.round(c.fadeOutSteps * STEP) }),
+      ...(c.fadeInSteps !== undefined && { fadeIn: c.fadeInSteps * STEP }),
+      ...(c.fadeOutSteps !== undefined && { fadeOut: c.fadeOutSteps * STEP }),
       ...(c.fadeInShape !== undefined && { fadeInShape: c.fadeInShape }),
       ...(c.fadeOutShape !== undefined && { fadeOutShape: c.fadeOutShape }),
       ...(c.rate !== undefined && { rate: c.rate })
@@ -142,9 +192,9 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
     const maxTrack = Math.max(...upd.map((u) => u.track ?? 0));
     const ops = [];
     if (maxTrack >= p.playlist.tracks.length) ops.push({ type: 'track/add', count: maxTrack - p.playlist.tracks.length + 1 });
-    ops.push({ type: 'clip/update', clips: upd });
+    ops.push({ type: 'clip/update', clips: [...upd, ...extra] });
     await backend.applyOps(p.id, ops);
-    return ok(`Updated ${upd.length} clip(s).`);
+    return ok(`Updated ${upd.length + notes.length} clip(s)${notes.length ? `: ${notes.join('; ')}` : ''}.`);
   });
 
   tool('set_markers', {
@@ -186,7 +236,7 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
 
   tool('remove_clips', {
     title: 'Remove playlist clips',
-    description: 'Remove clips from the playlist. Filters combine (AND): clipIds, pattern, track, and a bar range (clips that START in bars fromBar..toBar, both inclusive). all=true removes every clip and cannot be combined with filters.',
+    description: 'Remove clips from the playlist (ripple=true also closes the gap). Filters combine (AND): clipIds, pattern, track, and a bar range (clips that START in bars fromBar..toBar, both inclusive). all=true removes every clip and cannot be combined with filters.',
     inputSchema: {
       projectId: projectIdArg,
       clipIds: z.array(z.string()).optional(),
@@ -194,10 +244,12 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
       track: z.number().int().min(1).max(MAX_TRACKS).optional(),
       fromBar: z.number().int().min(1).optional().describe('First bar of the range (inclusive)'),
       toBar: z.number().int().min(1).optional().describe('Last bar of the range (inclusive)'),
-      all: z.boolean().optional()
+      all: z.boolean().optional(),
+      ripple: z.boolean().optional().describe('Ripple delete: also close the gap. Clips after a removed one on the same track move left by the removed length (several removed clips count once where they overlap), and that track\'s volume/pan envelope points after the cut move with them (points inside the cut go; those on its edges meet at the cut). Without it the removed clips leave a gap. One undo step'),
+      rippleAllTracks: z.boolean().optional().describe('With ripple: close the gap on every track (except the master comp track), not only the tracks the removed clips were on')
     },
     annotations: A.destructive
-  }, async ({ projectId, clipIds, pattern, track, fromBar, toBar, all }) => {
+  }, async ({ projectId, clipIds, pattern, track, fromBar, toBar, all, ripple, rippleAllTracks }) => {
     const p = await load(projectId);
     const bar = ticksPerBar(p);
     let list = p.playlist.clips;
@@ -212,7 +264,14 @@ export function registerArrangeTools({ tool, backend, load, resolveProjectId }) 
       if (fromBar !== undefined) list = list.filter((c) => c.start >= (fromBar - 1) * bar);
       if (toBar !== undefined) list = list.filter((c) => c.start < toBar * bar);
     }
+    if (rippleAllTracks && !ripple) throw new Error('rippleAllTracks only applies with ripple=true');
+    if (ripple && all) throw new Error('ripple closes the gap after removed clips: with all=true nothing is left to move; leave ripple out');
     if (!list.length) return ok('No clips matched.');
+    if (ripple) {
+      const r = rippleDelete(p, list.map((c) => c.id), { allTracks: !!rippleAllTracks });
+      await backend.applyOps(p.id, r.ops);
+      return ok(`Removed ${r.removed} clip(s) and rippled: ${r.shifted} later clip(s) moved left${rippleAllTracks ? ' on every track' : ' on the same track(s)'}${r.ops.some((o) => o.type === 'track/update') ? ', with their envelope points' : ''}.`);
+    }
     await backend.applyOps(p.id, [{ type: 'clip/remove', ids: list.map((c) => c.id) }]);
     return ok(`Removed ${list.length} clip(s).`);
   });

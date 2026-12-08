@@ -163,6 +163,30 @@ cut each other off), step note (root key) and mixer routing. Drop a sample on th
 - Click the ruler to set the song start, drag on it to set a loop region (right-click → clear loop). Switch to **SONG**
   to play the arrangement (Shift+L toggles PAT/SONG).
 
+### Editing recordings
+
+Select clips in the Playlist (click, Ctrl+click, or the Select tool) and use:
+
+| Edit | How | What it does |
+| --- | --- | --- |
+| Delete | Del | Removes the clips and **leaves a gap**. |
+| Ripple delete | Shift+Del (right-click → Ripple delete) | Removes the clips and **closes the gap**: on each track the clips after a removed one move left by the removed length, and that track's volume/pan envelope points after the cut move with them (points inside the cut go with the clips). Ctrl/Cmd+Shift+Del ripples **every** track (except the master track) by the removed span. A clip that starts before the cut and ends after it stays put. One undo. |
+| Roll edit | Shift+drag the edge two audio clips share | The boundary moves: one clip is trimmed, the other extended, and the audio under both stays where it was in time. Limited by the end of the left clip's file, the start of the right clip's file, and 1 tick of each clip. |
+| Slip | Alt+drag inside an audio clip | The audio moves under the clip while the clip stays; limited to the start and end of the file. |
+| Clip gain | right-click → Clip gain… (applies to the selection), or Alt+↑ / Alt+↓ (1 dB; Shift 0.1 dB) | A clip with gain shows it (e.g. `+3 dB`) in its corner. |
+| Copy / paste clip settings | right-click → Copy clip settings, then Paste clip settings | Copies gain, fade lengths and fade shapes to the selected clips. A clip end that is part of a crossfade keeps its fade. |
+| Envelope points at the edges | Shift+E | Adds volume (and pan, when the track's envelope rows are shown) points just outside and on each edge of the selected clips, or of the Timeslice selection, all on the curve as it is now. Select the two inner points and move them to raise or lower the phrase; the surrounding automation stays put. |
+
+**Fine time.** The **Fine** button in the Playlist toolbar turns off the Snap grid: clips, trims, fades and envelope points
+land on any 1/1024 tick, you can zoom in further (a tick is about 5 ms at 120 BPM), and a readout shows the selected clip
+as `min:sec.ms` with its sample frame at 48 kHz (the transport display shows the position the same way). Turn it off and
+the Snap menu's musical grid is back. Alt+drag is still free of the grid in normal mode.
+
+**Audio timebase.** The **Audio: time / beats** button next to the tempo says what a tempo change does to recordings.
+In *time* (new projects) clips, sections and envelope points keep their place, length and source position in seconds;
+in *beats* (older projects) they stay on their bars. Claude sets it with `update_project` (`audioTimebase`), ripples with
+`remove_clips` (`ripple`, `rippleAllTracks`), and slips or rolls with `update_clips` (`slipBars`, `rollEdge` + `rollToBar`).
+
 ## Mixer (F9)
 
 ![Mixer](screenshots/mixer.png)
