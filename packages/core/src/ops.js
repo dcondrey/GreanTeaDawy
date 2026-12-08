@@ -665,10 +665,18 @@ export function describeOps(ops, project) {
  * move and resize by `factor` (new bpm / old bpm), so every recording plays the same samples at the same second.
  */
 function keepAudioInTime(d, factor) {
+  // Edges are scaled as absolute positions and lengths taken as differences, and the source position as its distance
+  // from the clip start: clips that met (or crossfaded, or continued one recording) before still do, exactly.
+  const at = (t) => fineTick(t * factor);
   for (const c of d.playlist.clips) {
     if (c.kind !== 'audio' && c.kind !== 'section') continue;
-    for (const k of ['start', 'length', 'offset', 'fadeIn', 'fadeOut']) c[k] = fineTick(c[k] * factor);
-    c.length = Math.max(1, c.length);
+    const s = c.start, e = c.start + c.length;
+    const start = at(s), end = Math.max(start + 1, at(e));
+    c.offset = Math.max(0, start + fineTick((c.offset - s) * factor));
+    c.fadeIn = Math.min(end - start, at(s + c.fadeIn) - start);
+    c.fadeOut = Math.min(end - start, end - at(e - c.fadeOut));
+    c.start = start;
+    c.length = end - start;
   }
   for (const t of d.playlist.tracks) {
     for (const pts of Object.values(t.envelopes || {})) for (const pt of pts) pt.t = fineTick(pt.t * factor);

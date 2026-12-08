@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, createDefaultProject, normalizeProject, PPQ } from '../src/index.js';
+import { applyOps, createDefaultProject, normalizeProject, PPQ, crossfadesOf } from '../src/index.js';
 
 const secs = (p, ticks) => ticks / ((p.bpm / 60) * PPQ);
 
@@ -49,4 +49,23 @@ test("timebase 'beats' (and projects saved before the setting) keep audio on its
   assert.equal(normalizeProject(old).audioTimebase, 'beats');
   assert.equal(createDefaultProject().audioTimebase, 'time');
   assert.throws(() => applyOps(p, [{ type: 'project/update', patch: { audioTimebase: 'bars' } }]), /audioTimebase/);
+});
+
+test("timebase 'time': clips that meet, crossfade or continue one recording still do after tempo changes", () => {
+  let p = withRecording('time');
+  const a = { id: 'a', kind: 'audio', refId: 'smp', track: 2, start: 333.296875, length: 200.169921875, offset: 11.099609375, fadeOut: 40.029296875 };
+  const b = { ...a, id: 'b', start: a.start + a.length - a.fadeOut, length: 150.900390625, offset: a.offset + a.length - a.fadeOut, fadeIn: a.fadeOut, fadeOut: 0 };
+  const c = { ...a, id: 'c', start: b.start + b.length, length: 77.69921875, offset: b.offset + b.length, fadeOut: 0 };
+  p = applyOps(p, [{ type: 'clip/add', clips: [a, b, c] }]);
+  const get = (q, id) => q.playlist.clips.find((x) => x.id === id);
+  for (const bpm of [97.3, 211.7, 63.1, 130, 177.77]) {
+    p = applyOps(p, [{ type: 'project/update', patch: { bpm } }]);
+    const [A, B, C] = ['a', 'b', 'c'].map((id) => get(p, id));
+    assert.equal(B.start + B.length, C.start, `b meets c at ${bpm}`);
+    assert.equal(C.offset - C.start, B.offset - B.start, `c continues b's audio at ${bpm}`);
+    assert.equal(B.offset - B.start, A.offset - A.start, `b continues a's audio at ${bpm}`);
+    assert.equal(A.fadeOut, A.start + A.length - B.start, `crossfade spans the overlap at ${bpm}`);
+    assert.equal(B.fadeIn, A.fadeOut);
+    assert.equal(crossfadesOf(p.playlist.clips).length >= 1, true, `crossfade found at ${bpm}`);
+  }
 });
