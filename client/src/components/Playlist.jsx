@@ -12,7 +12,7 @@ import { Window } from './ui/Window.jsx';
 import { Icon } from './ui/Icon.jsx';
 import { Select, Led } from './ui/Controls.jsx';
 import { usePlayheadLine, capturePointer, getPlayheadTick } from '../lib/hooks.js';
-import { SNAP_OPTIONS, snapTicks, audioClipFor, clonePattern, newPattern, gesture } from '../lib/actions.js';
+import { openSampleEditor, SNAP_OPTIONS, snapTicks, audioClipFor, clonePattern, newPattern, gesture } from '../lib/actions.js';
 import { getEngine } from '../audio/index.js';
 import { AutomationCreateMenu } from './AutomationEditor.jsx';
 import { DND_SAMPLE } from '../lib/dnd.js';
@@ -674,6 +674,7 @@ export function Playlist() {
 
   const clipMenu = (e, c) => st.showContextMenu(e, [
     { header: clipLabel(c) },
+    c.kind === 'audio' && { label: 'Edit in wave editor', onClick: () => openSampleEditor(c.refId, { tab: 'wave', clipId: c.id }) },
     c.kind === 'pattern' && { label: 'Edit pattern', onClick: () => { st.selectPattern(c.refId); st.openWindow('channelRack'); } },
     c.kind === 'pattern' && { label: 'Make unique', onClick: () => {
       const id = clonePattern(c.refId);

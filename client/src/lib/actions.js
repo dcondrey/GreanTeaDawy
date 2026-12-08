@@ -390,8 +390,8 @@ export async function uploadSamples(files, { folderId = null } = {}) {
   return out;
 }
 
-/** Open a sample in the wave editor (tab 'wave' or 'pitch'); asks first when unsaved edits of another would be lost. */
-export async function openSampleEditor(sampleId, { tab } = {}) {
+/** Open a sample in the wave editor (tab 'wave' or 'pitch'; clipId = the playlist clip it was opened from); asks first when unsaved edits of another would be lost. */
+export async function openSampleEditor(sampleId, { tab, clipId = null } = {}) {
   const s = S();
   if (s.editorSaving && s.editSampleId !== sampleId && s.windows.waveEditor?.open) {
     s.toast('The wave editor is still saving — open the other sample when it has finished', 'warn');
@@ -403,7 +403,7 @@ export async function openSampleEditor(sampleId, { tab } = {}) {
     if (!ok) return false;
   }
   // a sample opens on its waveform unless asked otherwise (the pitch analysis only runs when it is wanted)
-  useStore.setState({ editSampleId: sampleId, editTab: tab || (s.editSampleId === sampleId ? s.editTab : 'wave'), ...(s.editSampleId !== sampleId ? { editorDirty: false } : {}) });
+  useStore.setState({ editClipId: clipId, editSampleId: sampleId, editTab: tab || (s.editSampleId === sampleId ? s.editTab : 'wave'), ...(s.editSampleId !== sampleId ? { editorDirty: false } : {}) });
   S().openWindow('waveEditor');
   return true;
 }

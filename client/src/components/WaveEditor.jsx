@@ -157,6 +157,8 @@ function historyRows(doc) {
 export function WaveEditor() {
   const open = useStore((s) => !!s.windows.waveEditor?.open);
   const sampleId = useStore((s) => s.editSampleId);
+  // the playlist clip this editor was opened from (null from the library): "for this clip only" is offered while it exists
+  const sourceClipId = useStore((s) => (s.editClipId && s.project?.playlist.clips.some((c) => c.id === s.editClipId && c.kind === 'audio') ? s.editClipId : null));
   const sample = useStore((s) => s.samples.find((x) => x.id === s.editSampleId) || null);
   const tab = useStore((s) => s.editTab);
   const [doc, setDoc] = useState(null); // { id, rev, clip, past, future, stateId, savedId }
@@ -569,18 +571,24 @@ export function WaveEditor() {
     useStore.setState({ editorSaving: false });
     setBusy((b) => (b === SAVING ? null : b));
   };
-  const saveAsNew = async () => {
+  const saveAsNew = async (forClip = false) => {
     const snap = docRef.current;
     if (!snap?.clip || busy) return;
     if (!clipLength(snap.clip)) return st.toast('The sample is empty: undo, or paste some audio first', 'warn');
-    const newName = await st.prompt({ title: 'Save as a new sample', label: 'Name', value: `${Array.from(name).slice(0, 75).join('')} edit` });
+    const newName = await st.prompt({ title: forClip ? 'Save as new for this clip only' : 'Save as a new sample', label: 'Name', value: `${Array.from(name).slice(0, 75).join('')} edit` });
     if (!newName?.trim() || !canStillSave(snap)) return;
     startSaving();
     try {
       const item = await saveClipAsSample(snap.clip, { name: newName.trim(), folderId: sample?.folderId ?? null });
       setDoc((d) => (d?.key === snap.key ? { ...d, id: item.id, name: item.name, rev: item.rev || 1, savedId: snap.stateId } : d));
       if (docRef.current?.key === snap.key) useStore.setState({ editSampleId: item.id });
-      st.toast(`Saved as "${item.name}"`, 'success', 1800);
+      // one op: only this clip instance plays the new audio, every other clip keeps the original (one undo step)
+      const clipId = useStore.getState().editClipId;
+      if (forClip && clipId && useStore.getState().project?.playlist.clips.some((c) => c.id === clipId)) {
+        useStore.getState().dispatch([{ type: 'clip/update', clips: [{ id: clipId, refId: item.id }] }]);
+        useStore.setState({ editClipId: null });
+      }
+      st.toast(forClip ? `Saved as "${item.name}" for this clip only` : `Saved as "${item.name}"`, 'success', 1800);
     } catch (e) {
       st.toast(e.message, 'error');
     } finally {
@@ -728,7 +736,8 @@ export function WaveEditor() {
             <span className="spacer" />
             {usage && <span className="muted" data-testid="we-usage" title={usage.map((u) => `${u.projectName}${u.clips ? `: ${u.clips} clip${u.clips > 1 ? 's' : ''}` : ''}${u.channels.length ? `, channel${u.channels.length > 1 ? 's' : ''} ${u.channels.join(', ')}` : ''}`).join('\n') || 'Not used in any project yet'}>{usageText(usage)}{usage.length ? ': Replace changes all of them, Save as new is a separate copy' : ''}</span>}
             <button className="btn tiny" disabled={!!busy || !sample || !dirty} data-testid="we-replace" title={`Change the shared source: every place that uses this sample${usage?.length ? ` (${usageText(usage)})` : ''} plays the edited audio, and the original can't be brought back`} onClick={replaceOriginal}>Replace original…</button>
-            <button className="btn tiny primary" disabled={!!busy} data-testid="we-save-new" title="Keep the original untouched and save the edited audio as a separate new sample: nothing else changes until you use it (a copy for one clip or one project)" onClick={saveAsNew}>Save as new…</button>
+            <button className="btn tiny primary" disabled={!!busy} data-testid="we-save-new" title="Keep the original untouched and save the edited audio as a separate new sample: nothing else changes until you use it (a copy for one clip or one project)" onClick={() => saveAsNew()}>Save as new…</button>
+            {sourceClipId && <button className="btn tiny primary" disabled={!!busy} data-testid="we-save-clip" title="Save the edited audio as a new sample and make only the playlist clip you opened it from play it; other clips keep the original" onClick={() => saveAsNew(true)}>Save as new for this clip only…</button>}
           </div>
         </div>
       )}
