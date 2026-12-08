@@ -96,7 +96,7 @@ test('voice options are checked before anything runs', () => {
   assert.throws(() => voiceOptions({ voiceSampleId: 's', start: '1' }), /start must be a number/);
   assert.deepEqual(voiceOptions({ voiceSampleId: 's' }), {
     voiceSampleId: 's', start: 0, end: undefined, voiceStart: 0, voiceEnd: undefined, pitchShift: 0, autoPitch: false,
-    steps: DEFAULT_STEPS, voiceSeconds: 15, bitDepth: 24, name: ''
+    steps: DEFAULT_STEPS, voiceSeconds: 15, padding: 0, bitDepth: 24, name: ''
   });
 });
 
@@ -211,4 +211,103 @@ test('remote backend: a conversion is started, polled to its end with progress, 
   setTimeout(() => stop.abort(), 2500);
   await assert.rejects(remote.convertVoice('c', {}, { signal: stop.signal }), /was stopped/);
   assert.equal(seen.at(-1), 'DELETE /api/voice-jobs/c');
+});
+
+async function library(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gtd-voice-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const samples = await new SampleLibrary(dir).init();
+  const add = (chans, name, ownerId = 'u1') => samples.add({ buffer: Buffer.from(encodeWav(chans, RATE)), originalName: `${name}.wav`, mime: 'audio/wav', ownerId, name });
+  return { samples, add };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+
+test('a cancel that lands while the result is being saved never becomes a result: the job stays cancelled and the sample is gone', async (t) => {
+  const { samples, add } = await library(t);
+  const src = await add([signal([[0.5, 0], [2, 0.3], [0.5, 0]])], 'Ana');
+  const voice = await add([signal([[3, 0.2]], RATE, 330)], 'Ben');
+  const before = samples.list('u1').length;
+  let release;
+  const held = new Promise((r) => { release = r; });
+  // the last GPU part answers late: the cancel arrives before its audio is put together
+  const gpu = { run: async (input) => { await held; return { audio: input.audio }; } };
+  const jobs = createVoiceJobs({ samples, gpu });
+  const job = jobs.start('u1', src.id, { voiceSampleId: voice.id });
+  await tick();
+  jobs.cancel(job.id, 'u1');
+  release(); // a late COMPLETED from the provider, after the cancel
+  for (let i = 0; i < 200; i++) await tick();
+  await new Promise((r) => setTimeout(r, 300));
+  const after = jobs.get(job.id, 'u1');
+  assert.equal(after.state, 'cancelled');
+  assert.equal(after.result, undefined);
+  assert.equal(samples.list('u1').length, before, 'no sample was left behind');
+  // and a cancelled job cannot be cancelled into something else, or finished
+  assert.equal(jobs.cancel(job.id, 'u1').state, 'cancelled');
+});
+
+test('the per-user cap holds for every way in: direct calls (MCP) count against the same limit as polled jobs', async (t) => {
+  const { samples, add } = await library(t);
+  const src = await add([signal([[0.5, 0], [2, 0.3], [0.5, 0]])], 'Ana');
+  const voice = await add([signal([[3, 0.2]], RATE, 330)], 'Ben');
+  const gates = [];
+  const gpu = { run: (input) => new Promise((resolve) => gates.push(() => resolve({ audio: input.audio }))) };
+  const body = { voiceSampleId: voice.id };
+  const direct = [1, 2, 3].map(() => convertSampleVoice({ samples, gpu, userId: 'u1', sampleId: src.id, body }));
+  await assert.rejects(convertSampleVoice({ samples, gpu, userId: 'u1', sampleId: src.id, body }), (e) => e.status === 429);
+  assert.throws(() => createVoiceJobs({ samples, gpu }).start('u1', src.id, body), (e) => e.status === 429);
+  // another user is not held up by them
+  const other = await samples.add({ buffer: Buffer.from(encodeWav([signal([[2, 0.3]])], RATE)), originalName: 'o.wav', mime: 'audio/wav', ownerId: 'u2', name: 'Other' });
+  const otherVoice = await samples.add({ buffer: Buffer.from(encodeWav([signal([[3, 0.2]], RATE, 330)], RATE)), originalName: 'v.wav', mime: 'audio/wav', ownerId: 'u2', name: 'OtherVoice' });
+  const p2 = convertSampleVoice({ samples, gpu, userId: 'u2', sampleId: other.id, body: { voiceSampleId: otherVoice.id } });
+  for (let i = 0; i < 4000 && gates.length < 4; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(gates.length, 4, 'all four reached the GPU');
+  gates.splice(0).forEach((g) => g());
+  await Promise.all([...direct, p2]);
+  const again = convertSampleVoice({ samples, gpu, userId: 'u1', sampleId: src.id, body });
+  for (let i = 0; i < 4000 && !gates.length; i++) await new Promise((r) => setTimeout(r, 5));
+  gates.splice(0).forEach((g) => g());
+  await again; // slots were released
+});
+
+test('the result carries its provenance (job, model, settings, device) and a range past the audio is refused, never shortened', async (t) => {
+  const { samples, add } = await library(t);
+  const src = await add([signal([[0.5, 0], [3, 0.3], [0.5, 0]])], 'Ana');
+  const voice = await add([signal([[3, 0.2]], RATE, 330)], 'Ben');
+  const gpu = { run: async (input) => ({ audio: input.audio, device: 'cpu' }) };
+  const r = await convertSampleVoice({ samples, gpu, userId: 'u1', sampleId: src.id, body: { voiceSampleId: voice.id, start: 1, end: 3, padding: 0.5, pitchShift: -3, steps: 12 }, jobId: 'job-xyz' });
+  assert.equal(r.jobId, 'job-xyz');
+  assert.deepEqual(r.range, { start: 1, end: 3 });
+  assert.deepEqual([r.start, r.end], [0.5, 3.5], 'the sample holds the handles around the range');
+  assert.equal(r.sample.duration, 3);
+  const saved = samples.get(r.sample.id, 'u1');
+  assert.equal(saved.provenance.jobId, 'job-xyz');
+  assert.equal(saved.provenance.device, 'cpu');
+  assert.match(saved.provenance.model, /Seed-VC/);
+  assert.deepEqual(saved.provenance.settings, { pitchShift: -3, autoPitch: false, steps: 12, voiceSeconds: 15, padding: 0.5 });
+  assert.deepEqual(saved.provenance.source, { sampleId: src.id, name: 'Ana', start: 0.5, end: 3.5 });
+  // it survives a reload of the library
+  const reloaded = await new SampleLibrary(samples.dir.replace(/\/samples$/, '')).init();
+  assert.equal(reloaded.get(r.sample.id, 'u1').provenance.jobId, 'job-xyz');
+  const refused = (body) => convertSampleVoice({ samples, gpu, userId: 'u1', sampleId: src.id, body: { voiceSampleId: voice.id, ...body } });
+  await assert.rejects(refused({ start: 1, end: 4.5 }), (e) => e.status === 400 && /past the end/.test(e.message));
+  await assert.rejects(refused({ padding: 3 }), /padding must be/);
+});
+
+test('a worker failure, a lost provider reply or a stop never logs audio, and the user message stays short', async (t) => {
+  const { samples, add } = await library(t);
+  const src = await add([signal([[0.5, 0], [2, 0.3], [0.5, 0]])], 'Ana');
+  const voice = await add([signal([[3, 0.2]], RATE, 330)], 'Ben');
+  const logged = [];
+  const orig = [console.error, console.log, console.warn];
+  console.error = console.log = console.warn = (...a) => logged.push(a.map((x) => (x instanceof Error ? `${x.message}\n${x.stack}` : String(x))).join(' '));
+  t.after(() => { [console.error, console.log, console.warn] = orig; });
+  const gpu = { run: async (input) => { throw new Error(`The GPU job failed: ValueError ${input.audio.slice(0, 200)}`); } };
+  const jobs = createVoiceJobs({ samples, gpu });
+  const job = jobs.start('u1', src.id, { voiceSampleId: voice.id });
+  for (let i = 0; i < 300 && jobs.get(job.id, 'u1').state === 'running'; i++) await new Promise((r) => setTimeout(r, 5));
+  const done = jobs.get(job.id, 'u1');
+  assert.equal(done.state, 'failed');
+  assert.ok(done.error.message.length < 400);
+  assert.ok(logged.every((l) => !/UklGR/.test(l)), 'no base64 audio (a WAV header) in the log');
 });

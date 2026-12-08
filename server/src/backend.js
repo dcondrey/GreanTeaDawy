@@ -12,7 +12,7 @@ import { httpError } from './errors.js';
 import { writeFileAtomic } from './fsutil.js';
 import { createFfmpeg, EXPORT_EXTENSIONS } from './ffmpeg.js';
 import { createSpeech } from './speech/index.js';
-import { analyzeSampleSpeakers } from './speakerSplit.js';
+import { analyzeSampleSpeakers, separateSampleVocals } from './speakerSplit.js';
 import { convertSampleVoice } from './voiceConvert.js';
 
 export function safeFileName(s) {
@@ -98,6 +98,8 @@ export function createLocalBackend({ store, samples, users, hub = null, user, pu
     speechStatus: async () => ({ ...(await speech.status()), gpu: gpu ? { mode: gpu.mode } : null }),
     /** Who speaks when in a WAV sample; with `isolate`, one new sample per speaker (see speakerSplit.js). */
     analyzeSpeakers: (sampleId, body) => analyzeSampleSpeakers({ samples, speech, userId: uidOf, sampleId, body }),
+    /** Vocals and accompaniment of a WAV sample as two new samples, as long as the source (see speakerSplit.js). */
+    separateVocals: (sampleId, body, { signal } = {}) => separateSampleVocals({ samples, speech, userId: uidOf, sampleId, body, signal }),
     /** A passage of a WAV sample in the voice of another, saved as a new sample (see voiceConvert.js). */
     convertVoice: (sampleId, body, { signal, onProgress } = {}) => convertSampleVoice({ samples, gpu, userId: uidOf, sampleId, body, signal, onProgress }),
     transport: async (id, cmd) => (hub ? hub.transport(uidOf, id, cmd) : 0),
@@ -169,6 +171,32 @@ export function createRemoteBackend(baseUrl, { token = '' } = {}) {
     return data;
   }
   const e = encodeURIComponent;
+  /** Start a server-side job and poll it to its end ({ result }), with progress; the job is stopped when the caller stops. */
+  async function pollJob(startUrl, body, jobsUrl, label, { signal, onProgress } = {}) {
+    let job = await call('POST', startUrl, body);
+    let heard = '';
+    let misses = 0;
+    try {
+      while (job.state === 'running') {
+        await sleep(2000, undefined, { signal });
+        try {
+          job = await call('GET', `${jobsUrl}/${e(job.id)}`);
+          misses = 0;
+        } catch (err) {
+          if (err.status === 404 || ++misses > 5) throw err;
+          continue; // a dropped poll: the job itself is still fine
+        }
+        const p = job.progress;
+        if (p && `${p.progress}/${p.total}` !== heard) { heard = `${p.progress}/${p.total}`; onProgress?.(p); }
+      }
+    } catch (err) {
+      if (!signal?.aborted) throw err;
+      await call('DELETE', `${jobsUrl}/${e(job.id)}`).catch(() => {});
+      throw new Error(`The ${label} was stopped`);
+    }
+    if (job.state === 'done') return job.result;
+    throw httpError(job.error?.status || 500, job.error?.message || `The ${label} ${job.state}`);
+  }
   return {
     kind: 'remote',
     listProjects: () => call('GET', '/api/projects'),
@@ -192,32 +220,9 @@ export function createRemoteBackend(baseUrl, { token = '' } = {}) {
     sampleUsage: (ids) => call('POST', '/api/samples/usage', { ids }),
     speechStatus: () => call('GET', '/api/speech'),
     analyzeSpeakers: (sampleId, body) => call('POST', `/api/samples/${encodeURIComponent(sampleId)}/speakers`, body, { timeoutMs: 3600000 }),
-    // the server runs it as a job (minutes on a worker without a GPU): poll it, and stop it if the caller stops
-    convertVoice: async (sampleId, body, { signal, onProgress } = {}) => {
-      let job = await call('POST', `/api/samples/${e(sampleId)}/voice`, body);
-      let heard = '';
-      let misses = 0;
-      try {
-        while (job.state === 'running') {
-          await sleep(2000, undefined, { signal });
-          try {
-            job = await call('GET', `/api/voice-jobs/${e(job.id)}`);
-            misses = 0;
-          } catch (err) {
-            if (err.status === 404 || ++misses > 5) throw err;
-            continue; // a dropped poll: the job itself is still fine
-          }
-          const p = job.progress;
-          if (p && `${p.progress}/${p.total}` !== heard) { heard = `${p.progress}/${p.total}`; onProgress?.(p); }
-        }
-      } catch (err) {
-        if (!signal?.aborted) throw err;
-        await call('DELETE', `/api/voice-jobs/${e(job.id)}`).catch(() => {});
-        throw new Error('The voice conversion was stopped');
-      }
-      if (job.state === 'done') return job.result;
-      throw httpError(job.error?.status || 500, job.error?.message || `The voice conversion ${job.state}`);
-    },
+    // the server runs these as jobs (minutes on a worker without a GPU): poll, and stop the job if the caller stops
+    convertVoice: (sampleId, body, opts = {}) => pollJob(`/api/samples/${e(sampleId)}/voice`, body, '/api/voice-jobs', 'voice conversion', opts),
+    separateVocals: (sampleId, body, opts = {}) => pollJob(`/api/samples/${e(sampleId)}/separate-vocals`, body, '/api/separation-jobs', 'vocal separation', opts),
     listSampleFolders: () => call('GET', '/api/samples/folders'),
     createSampleFolder: (name) => call('POST', '/api/samples/folders', { name }),
     renameSampleFolder: (id, name) => call('PATCH', `/api/samples/folders/${e(id)}`, { name }),

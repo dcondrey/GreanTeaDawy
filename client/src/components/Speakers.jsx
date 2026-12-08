@@ -22,6 +22,35 @@ const MODEL_GROUPS = [
 
 const wavs = (samples) => samples.filter((s) => /\.wav$/i.test(s.file || ''));
 
+/** Audio clips of the open project that play a sample, for choosing where a result goes. */
+function clipsOf(project, sampleId) {
+  if (!project || !sampleId) return [];
+  return project.playlist.clips.filter((c) => c.kind === 'audio' && c.refId === sampleId);
+}
+const clipLabel = (project, c) => {
+  const bar = c.start / (PPQ * 4) + 1; // 4/4 bars are enough to tell clips apart
+  return `${project.playlist.tracks[c.track]?.name || `Track ${c.track + 1}`}, from bar ${bar.toFixed(1)}${c.mute ? ' (muted)' : ''}`;
+};
+
+/** Plays seconds [offset, offset + duration) of a sample (the compare buttons of a conversion). */
+async function playRange(sampleId, offset, duration) {
+  await useStore.getState().unlockAudio();
+  const engine = getEngine();
+  const buf = await engine?.loadSample(sampleId);
+  if (buf) engine.playBuffer(buf, { offset: Math.max(0, offset), duration });
+}
+
+/** A job the server runs on: polled until it ends. `get(id)` reads it; `alive()` says whether this window still cares. */
+async function follow(job, get, { onUpdate, alive }) {
+  let j = job;
+  while (j.state === 'running' && alive()) {
+    onUpdate(j);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    j = await get(j.id);
+  }
+  return j;
+}
+
 function Timeline({ result }) {
   const { speakers, segments, overlaps, duration } = result;
   const pct = (t) => `${Math.min(100, Math.max(0, (t / duration) * 100)).toFixed(3)}%`;
@@ -60,7 +89,91 @@ function seconds(text) {
 
 const QUALITY = [{ value: '10', label: 'Draft (fast)' }, { value: '30', label: 'Standard' }, { value: '50', label: 'Best (slow)' }];
 
-/** A passage of the recording in another person's voice (Seed-VC on the GPU worker), saved as a new sample. */
+/** Vocals and accompaniment of the recording as two aligned stems (Spleeter, on the server): the one real separation here. */
+function SeparateVocals({ sample, ready }) {
+  const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState(null);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+  const [placed, setPlaced] = useState(new Set()); // job ids already placed: a second click does nothing
+  const [clipId, setClipId] = useState('');
+  const project = useStore((s) => s.project);
+  const clips = useMemo(() => clipsOf(project, sample?.id), [project, sample?.id]);
+  useEffect(() => { if (!clips.some((c) => c.id === clipId)) setClipId(clips[0]?.id || ''); }, [clips, clipId]);
+  const watching = useRef(true);
+  useEffect(() => {
+    watching.current = true;
+    return () => { watching.current = false; };
+  }, []);
+  useEffect(() => { setResult(null); setError(''); }, [sample?.id]);
+
+  const run = async () => {
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      const j = await follow(await api.separateVocals(sample.id, {}), api.separationJob, { onUpdate: setJob, alive: () => watching.current });
+      if (!watching.current) return;
+      if (j.state !== 'done') throw new Error(j.error?.message || 'The separation stopped');
+      await useStore.getState().refreshSamples();
+      setResult(j.result);
+    } catch (e) {
+      if (watching.current) setError(e.message);
+    } finally {
+      if (watching.current) { setBusy(false); setJob(null); }
+    }
+  };
+  const cancel = () => job && api.cancelSeparationJob(job.id).catch((e) => setError(e.message));
+  const place = async () => {
+    const st = useStore.getState();
+    if (!result || placed.has(result.jobId) || !st.project) return;
+    setPlaced((p) => new Set(p).add(result.jobId));
+    try {
+      const plan = await api.separationPlacement(result.jobId, { projectId: st.project.id, clipId });
+      if (plan.already) return st.toast('These stems are already in the song', 'info');
+      if (!st.dispatch(plan.ops)) throw new Error('The song changed: place them again');
+      st.toast(plan.summary, 'success');
+    } catch (e) {
+      setPlaced((p) => { const n = new Set(p); n.delete(result.jobId); return n; });
+      setError(e.message);
+    }
+  };
+
+  return (
+    <section className="spk-voice" aria-label="Vocals and accompaniment">
+      <div className="br-cat">Vocals and accompaniment</div>
+      <p className="muted spk-hint">Separates the recording into two stems with a music-separation model (Spleeter): the vocals and everything else. Both are as long as the recording and start where it starts. It does not tell singers apart: voices that sing together stay together in the vocals stem.</p>
+      <div className="rec-row">
+        <button className="btn" disabled={!sample || busy || !ready} onClick={run}>{busy ? 'Separating…' : 'Separate vocals from music'}</button>
+        {job && <button className="btn" onClick={cancel}>Stop</button>}
+        {!ready && <span className="muted spk-hint">Needs the “Remove music first” model (see Speaker models below).</span>}
+      </div>
+      {job && <span className="muted spk-hint" role="status">Separating… a native analysis cannot be interrupted: Stop discards its result.</span>}
+      {error && <p className="rec-error" role="alert">{error}</p>}
+      {result && (
+        <div className="rec-takes">
+          {['vocals', 'accompaniment'].map((k) => (
+            <div key={k} className="br-item rec-take">
+              <Icon name="wave" size={13} />
+              <button className="br-name" title="Play" onClick={async () => { await useStore.getState().unlockAudio(); getEngine()?.previewSample(result[k].sampleId); }}>{result[k].name}</button>
+              <button className="btn tiny" onClick={() => openSampleEditor(result[k].sampleId, { tab: 'wave' })}>Edit</button>
+            </div>
+          ))}
+          <div className="rec-row">
+            <Select value={clipId} onChange={setClipId} disabled={!clips.length} options={clips.length ? clips.map((c) => ({ value: c.id, label: clipLabel(project, c) })) : [{ value: '', label: 'No clip of this recording in the song' }]} />
+            <button className="btn tiny" disabled={!clipId || placed.has(result.jobId)} onClick={place} title="Both stems go on new tracks exactly where the clip plays, and the clip is muted. One undo step.">{placed.has(result.jobId) ? 'Placed' : 'Place at the clip, mute the clip'}</button>
+          </div>
+          {result.limitations?.map((l) => <span key={l} className="muted spk-hint">{l}</span>)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * VOICE CONVERSION: a passage of the recording in another person's voice (Seed-VC on the GPU worker). It changes the
+ * timbre; it neither finds nor separates singers. The result is a new sample, which can replace the passage in the song.
+ */
 function ChangeVoice({ sample, choices, gpu }) {
   const [voiceId, setVoiceId] = useState('');
   const [from, setFrom] = useState('');
@@ -70,6 +183,11 @@ function ChangeVoice({ sample, choices, gpu }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [made, setMade] = useState([]);
+  const [clipId, setClipId] = useState(''); // '' = save as a sample only
+  const [handled, setHandled] = useState({}); // jobId -> 'accepted' | 'discarded' | 'working'
+  const project = useStore((s) => s.project);
+  const clips = useMemo(() => clipsOf(project, sample?.id), [project, sample?.id]);
+  useEffect(() => { if (clipId && !clips.some((c) => c.id === clipId)) setClipId(''); }, [clips, clipId]);
   const voices = useMemo(() => choices.filter((s) => s.id !== sample?.id), [choices, sample?.id]);
   useEffect(() => { if (!voices.some((s) => s.id === voiceId)) setVoiceId(voices[0]?.id || ''); }, [voices, voiceId]);
   const focus = useStore((s) => s.speakersFocus);
@@ -91,21 +209,23 @@ function ChangeVoice({ sample, choices, gpu }) {
     return () => { watching.current = false; };
   }, []);
   const convert = async () => {
-    const [start, end] = [seconds(from), seconds(to)];
+    let [start, end] = [seconds(from), seconds(to)];
     if (Number.isNaN(start) || Number.isNaN(end)) return setError('Times look like 72.5 or 1:12.5');
+    const clip = clips.find((c) => c.id === clipId);
+    if (clip) { // a replacement defaults to what the clip plays of the recording
+      const tps = (project.bpm / 60) * PPQ;
+      start ??= clip.offset / tps;
+      end ??= (clip.offset + clip.length) / tps;
+    }
     setBusy(true);
     setError('');
     try {
-      let j = await api.convertVoice(sample.id, { voiceSampleId: voiceId, start, end, pitchShift: Number(shift), steps: Number(steps) });
-      while (j.state === 'running' && watching.current) {
-        setJob(j);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        j = await api.voiceJob(j.id);
-      }
+      const body = { voiceSampleId: voiceId, start, end, pitchShift: Number(shift), steps: Number(steps), ...(clip && { padding: 0.05 }) };
+      const j = await follow(await api.convertVoice(sample.id, body), api.voiceJob, { onUpdate: setJob, alive: () => watching.current });
       if (!watching.current) return;
       if (j.state !== 'done') throw new Error(j.error?.message || 'The conversion stopped');
       await useStore.getState().refreshSamples();
-      setMade((m) => [j.result, ...m]);
+      setMade((m) => [{ ...j.result, clipId: clip?.id || '' }, ...m]);
     } catch (e) {
       if (watching.current) setError(e.message);
     } finally {
@@ -113,6 +233,36 @@ function ChangeVoice({ sample, choices, gpu }) {
     }
   };
   const cancel = () => job && api.cancelVoiceJob(job.id).catch((e) => setError(e.message));
+
+  // Accept: the server plans the edit (split at the range, converted audio crossfaded in); it is dispatched as ONE undo
+  // step, keyed by the job id so a double click, another tab or a retry cannot insert it twice
+  const accept = async (r) => {
+    const st = useStore.getState();
+    if (handled[r.jobId] || !st.project || !r.clipId) return;
+    setHandled((h) => ({ ...h, [r.jobId]: 'working' }));
+    try {
+      const plan = await api.voiceReplacement(r.jobId, { projectId: st.project.id, clipId: r.clipId });
+      if (plan.already) st.toast('This conversion is already in the song', 'info');
+      else if (!st.dispatch(plan.ops)) throw new Error('The song changed: convert again');
+      else st.toast(plan.summary, 'success');
+      setHandled((h) => ({ ...h, [r.jobId]: 'accepted' }));
+    } catch (e) {
+      setHandled((h) => { const n = { ...h }; delete n[r.jobId]; return n; });
+      setError(e.message);
+    }
+  };
+  const discard = async (r) => {
+    if (handled[r.jobId]) return;
+    setHandled((h) => ({ ...h, [r.jobId]: 'working' }));
+    try {
+      await api.deleteSample(r.sample.id);
+      await useStore.getState().refreshSamples();
+      setHandled((h) => ({ ...h, [r.jobId]: 'discarded' }));
+    } catch (e) {
+      setHandled((h) => { const n = { ...h }; delete n[r.jobId]; return n; });
+      setError(e.message);
+    }
+  };
 
   // where the passage plays in the song: under the original's first clip if it has one, else from the song's start
   const addToSong = (r) => {
@@ -130,7 +280,10 @@ function ChangeVoice({ sample, choices, gpu }) {
   return (
     <section ref={section} className="spk-voice" aria-label="Change a voice">
       <div className="br-cat">Change a voice</div>
+      <p className="muted spk-hint">Voice conversion: the passage is re-sung or re-spoken in another person's voice. Words, melody and timing stay; it does not find or separate singers, so convert a recording of one voice (separate it first when several sing).</p>
       {!gpu && <p className="notice warn"><Icon name="warn" size={14} /> Voice conversion runs on a GPU worker, and this server has none. An admin can set one up (docs/gpu-worker.md).</p>}
+      {gpu?.mode === 'runpod' && <p className="muted spk-hint">Worker: RunPod Serverless. Your audio is sent there to be converted; live CUDA execution has not been verified yet.</p>}
+      {gpu?.mode === 'local' && <p className="muted spk-hint">Worker: a container on this server (CPU unless it was given a GPU): expect minutes per part.</p>}
       <div className="rec-row checks">
         <label className="rec-field">From
           <input ref={fromInput} value={from} placeholder="start" size={7} disabled={busy} onChange={(e) => setFrom(e.target.value)} />
@@ -149,22 +302,35 @@ function ChangeVoice({ sample, choices, gpu }) {
         <label className="rec-field">Quality
           <Select value={steps} onChange={setSteps} disabled={busy} options={QUALITY} />
         </label>
+        <label className="rec-field" title="Replace this clip's passage in the song when you accept the result">Replace in
+          <Select value={clipId} onChange={setClipId} disabled={busy || !clips.length} options={[{ value: '', label: clips.length ? 'Save as a sample only' : 'No clip of this recording in the song' }, ...clips.map((c) => ({ value: c.id, label: clipLabel(project, c) }))]} />
+        </label>
         <button className="btn primary" disabled={!gpu || !sample || !voiceId || busy} onClick={convert}>{busy ? 'Converting…' : 'Convert'}</button>
         {job && <button className="btn" onClick={cancel}>Stop</button>}
       </div>
       {job && <span className="muted spk-hint" role="status">{job.progress?.message || 'Starting'}…</span>}
-      <span className="muted spk-hint">Only the voiced parts are converted; the new sample is as long as the passage, so it lines up with the original. The voice comes from up to 15 s of the other sample where that person is singing or talking.</span>
+      <span className="muted spk-hint">Only the voiced parts are converted; the new sample is as long as the passage, so it lines up with the original. Passages over 30 s are cut in the breaths and stitched back. The voice comes from up to 15 s of the other sample where that person is singing or talking.</span>
       {error && <p className="rec-error" role="alert">{error}</p>}
       {made.length > 0 && (
         <div className="rec-takes">
-          {made.map((r) => (
-            <div key={r.sample.id} className="br-item rec-take">
-              <Icon name="wave" size={13} />
-              <button className="br-name" title="Play" onClick={async () => { await useStore.getState().unlockAudio(); getEngine()?.previewSample(r.sample.id); }}>{r.sample.name}</button>
-              <button className="btn tiny" onClick={() => openSampleEditor(r.sample.id, { tab: 'wave' })}>Edit</button>
-              <button className="btn tiny" onClick={() => addToSong(r)}>Add to the song</button>
-            </div>
-          ))}
+          {made.map((r) => {
+            const state = handled[r.jobId];
+            return (
+              <div key={r.sample.id} className="br-item rec-take">
+                <Icon name="wave" size={13} />
+                <button className="br-name" title="Play" onClick={async () => { await useStore.getState().unlockAudio(); getEngine()?.previewSample(r.sample.id); }}>{r.sample.name}</button>
+                {state !== 'discarded' && <button className="btn tiny" title="The original passage" onClick={() => playRange(r.source.id, r.range.start, r.range.end - r.range.start)}>Original</button>}
+                {state !== 'discarded' && <button className="btn tiny" title="The converted passage" onClick={() => playRange(r.sample.id, r.range.start - r.start, r.range.end - r.range.start)}>Converted</button>}
+                {r.clipId && !state && <button className="btn tiny primary" title="Split the clip at the passage and put the converted audio in, crossfaded: one undo step" onClick={() => accept(r)}>Accept</button>}
+                {!state && <button className="btn tiny" title="Delete the converted sample" onClick={() => discard(r)}>Discard</button>}
+                {state === 'accepted' && <span className="muted">In the song</span>}
+                {state === 'discarded' && <span className="muted">Discarded</span>}
+                {state !== 'discarded' && <button className="btn tiny" onClick={() => openSampleEditor(r.sample.id, { tab: 'wave' })}>Edit</button>}
+                {state !== 'discarded' && !r.clipId && <button className="btn tiny" onClick={() => addToSong(r)}>Add to the song</button>}
+                <span className="muted spk-hint">{r.model.split(' (')[0]} · {r.device} · {r.parts} part{r.parts === 1 ? '' : 's'}</span>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
@@ -287,6 +453,7 @@ export function Speakers() {
             </div>
           </div>
         )}
+        <p className="muted spk-hint" role="note">Speaker analysis is <b>diarization</b>: it finds who is active when. “Separate into tracks” saves the <i>mixed</i> recording gated to each speaker's turns; it does not pull voices apart, so overlaps stay in every track. It was made for speech and can mislabel singing. Separating singers who sing at the same time is not available.</p>
         <div className="rec-row">
           <button className="btn" disabled={!sample || !!busy || !status?.engine || missing.length > 0} onClick={() => run(false)}>{busy === 'find' ? 'Analysing…' : 'Find speakers'}</button>
           <button className="btn primary" disabled={!sample || !!busy || !status?.engine || missing.length > 0} onClick={() => run(true)}>{busy === 'isolate' ? 'Separating…' : 'Separate into tracks'}</button>
@@ -299,10 +466,10 @@ export function Speakers() {
             <div className="spk-legend">
               {result.speakers.map((s, i) => <span key={s.speaker}><i style={{ background: COLORS[i % COLORS.length] }} /> {s.speaker} · {fmtTime(s.seconds)} · {s.turns} turn{s.turns === 1 ? '' : 's'}</span>)}
             </div>
-            {result.overlaps.length > 0 && <p className="muted">{result.overlaps.length} stretch{result.overlaps.length === 1 ? '' : 'es'} of overlapping speech: those cannot be pulled apart.</p>}
+            {result.overlaps.length > 0 && <p className="notice warn"><Icon name="warn" size={14} /> {result.overlaps.length} stretch{result.overlaps.length === 1 ? '' : 'es'} of overlapping voices are unresolved: they are not separated, and each involved speaker's track {overlap === 'drop' ? 'is silent there' : 'keeps all of it'}.</p>}
             {result.stems.length > 0 && (
               <div className="rec-takes">
-                <div className="br-cat">Saved in Samples → {result.folder?.name || 'Unfiled'}</div>
+                <div className="br-cat">Saved in Samples → {result.folder?.name || 'Unfiled'} (gated mixes, not separated voices)</div>
                 {result.stems.map((t) => (
                   <div key={t.sampleId} className="br-item rec-take">
                     <Icon name="wave" size={13} />
@@ -315,6 +482,7 @@ export function Speakers() {
             )}
           </div>
         )}
+        {status && <SeparateVocals sample={sample} ready={!!status.features?.vocals} />}
         {status && <ChangeVoice sample={sample} choices={choices} gpu={status.gpu} />}
         {status && (
           <details className="spk-status">

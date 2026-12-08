@@ -159,7 +159,7 @@ def voice_convert(inp):
     out = seedvc.convert(source, reference, steps, pitch_shift=shift, auto_pitch=auto)
     samples = array.array("h", (np.clip(np.round(out * 32768), -32768, 32767)).astype(np.int16).tobytes())
     return {"kind": "voice-convert", "audio": write_wav(VOICE_RATE, 1, samples), "sampleRate": VOICE_RATE,
-            "channels": 1, "frames": len(samples)}
+            "channels": 1, "frames": len(samples), "device": seedvc.device_name(), "workerVersion": WORKER_VERSION}
 
 
 JOBS = {"echo": echo, "gain": gain, "voice-convert": voice_convert}

@@ -177,3 +177,24 @@ export function analyzeSpeakers(bytes, options, engine, save = (speaker, wav) =>
   }
   return result;
 }
+
+/**
+ * Vocal/accompaniment separation (Spleeter 2-stem): two tracks as long as the input, starting where it starts, so both
+ * can be placed at the source's position. This is not speaker or singer separation: every voice, however many sing,
+ * lands in the vocals stem. `save(kind, wav)` receives each track as soon as it is made (one in memory at a time).
+ */
+export function separateVocals(bytes, options, engine, save = (kind, wav) => ({ kind, wav })) {
+  const wav = decodeWav(bytes);
+  const { sampleRate } = wav;
+  const length = wav.channels[0].length;
+  if (!length) throw fail('The sample is empty');
+  if (length / sampleRate > MAX_SECONDS) throw fail(`Samples over ${MAX_SECONDS / 3600} hours are not supported`);
+  const bitDepth = options.bitDepth === 16 ? 16 : 24;
+  const stems = engine.separate(wav.channels, sampleRate);
+  const out = [];
+  for (const kind of ['vocals', 'accompaniment']) {
+    out.push(save(kind, encodeWav(stems[kind], sampleRate, { bitDepth, dither: false })));
+    stems[kind] = null;
+  }
+  return { mode: 'vocal-accompaniment', model: 'spleeter-2stems-int8', duration: length / sampleRate, sampleRate, stems: out };
+}

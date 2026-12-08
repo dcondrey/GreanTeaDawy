@@ -30,7 +30,8 @@ export const SPEECH_MODELS = {
     label: 'WeSpeaker ResNet34 (English speaker embeddings, VoxCeleb)',
     license: 'CC-BY-4.0', source: 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM',
     url: `${RELEASES}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx`,
-    bytes: 26530550, sha256: 'e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012',
+    // the release asset was re-uploaded 2026-12-07T14:23Z (26530550 -> 26530589 bytes); GitHub's own asset digest matches this pin
+    bytes: 26530589, sha256: 'ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b',
     archive: false, files: { model: 'wespeaker_en_voxceleb_resnet34_LM.onnx' }
   },
   aligner: {

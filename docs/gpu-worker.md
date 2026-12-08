@@ -41,9 +41,21 @@ How the studio uses the endpoint:
   after a network error, because RunPod would run and bill it twice.
 - A job that is still queued or running after `GPU_TIMEOUT_SEC` (default 600) is cancelled (`/cancel`), and so is a job
   whose request was stopped.
-- A job larger than RunPod's 10 MB request limit is refused before it is sent.
+- A job larger than RunPod's 10 MB request limit is refused before it is sent. The limit is checked on the JSON
+  actually sent (audio as base64 plus the `policy`); the largest voice job (30 s part + 25 s reference) is about 6 MB.
+- If the reply to `/run` is lost (network error, or a 200 without a job id) the job may exist on RunPod with an unknown
+  id: the studio reports "it may still be running; it was NOT submitted again" and does not guess. Look at the
+  endpoint's requests in the RunPod console.
+- At the deadline one last status read rescues a job that finished meanwhile; otherwise it is cancelled once. A job
+  RunPod already ended (failed, cancelled, timed out, expired) is not cancelled again. Error text is cut to one line,
+  long base64 runs in it are replaced, and neither audio nor the key is logged.
 - The API key is only read from the environment and only sent to RunPod, in the `authorization` header; it never
   appears in logs or error messages.
+- The studio allows 3 running conversions per user (REST, MCP and the studio window share the cap) and 2 vocal
+  separations; a cancelled job never turns into a result, and a result that arrives after the cancel is deleted.
+  The container started with `GPU_WORKER=local` has no `/cancel`: Stop only abandons the request.
+- All of this is tested against a **mocked provider** (`server/test/gpu.test.js`, `voice.test.js`). That proves the
+  studio's handling of edge cases, not that RunPod or a CUDA GPU runs the model.
 
 ## voice-convert
 
@@ -84,3 +96,49 @@ have it check every field it reads and the size of any audio. `test_input.json` 
 it with no arguments. `BASE_IMAGE` (a build argument) needs Python 3.11+ and pip; on a PyTorch CUDA runtime image
 (see above) the worker uses the GPU, half precision included. The weights layer is built before the handler is copied
 in, so changing `handler.py` or `seedvc.py` rebuilds in seconds; changing `fetch_models.py` downloads the weights again.
+
+## Owner runbook: first live CUDA test
+
+**Status: not run. Live CUDA execution is NOT verified** (no RunPod endpoint was created, nothing was uploaded or billed
+while this was written). Everything below needs your explicit go-ahead, your RunPod account and your money. Nothing in
+the repository runs it for you.
+
+1. **Image.** On a machine with Docker (the build downloads about 2.4 GB of weights, each SHA-256 checked, and Seed-VC at a
+   pinned commit; the result is GPL-3.0, so keep it in a *private* registry until the licence review in
+   [vocal-tools.md](vocal-tools.md#the-seed-vc-gpl-boundary)):
+   ```bash
+   docker build --platform linux/amd64 --build-arg BASE_IMAGE=pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime \
+     -t <registry>/<you>/greanteadawy-gpu:0.1 workers/gpu
+   docker login <registry> && docker push <registry>/<you>/greanteadawy-gpu:0.1
+   ```
+   Registry credentials (for a private image) go into RunPod's *Container Registry Auth*, not into the repository.
+2. **Endpoint** (RunPod console, Serverless, queue-based): that image; GPU: one 24 GB class card (RTX 4090 / A5000 / L4).
+   The CPU run peaked at 4-6 GB of RAM and the model set is about 2.4 GB of weights, so 16 GB of VRAM should be enough, but
+   **VRAM use has not been measured**: watch it in the first run. Active workers 0, max workers 1, idle timeout 5 s,
+   execution timeout 300 s, no network volume (the weights are in the image; expect a cold start of a few minutes to pull
+   a 7+ GB image). Set a **spend limit** on the account before starting.
+3. **Studio environment** (names only; put the values in the shell, never in a file in the repository):
+   `GPU_WORKER=runpod`, `RUNPOD_ENDPOINT_ID`, `RUNPOD_API_KEY`, optionally `GPU_TIMEOUT_SEC` (default 600; use 300).
+4. **Fixture.** One 6 s passage and a reference you are entitled to send to a third party. The CC-BY-4.0
+   [VocalSet](https://doi.org/10.5281/zenodo.1193957) excerpts used by `scripts/eval/` qualify
+   (`female1/excerpts/straight/f1_row_straight.wav`, seconds 1 to 7, reference `female2/.../f2_row_straight.wav`; they are
+   not in the repository: see vocal-tools.md for how they are fetched and checked).
+5. **Run** (bills a few GPU seconds plus the cold start; at 24 GB-class prices that is cents, but check the price you see):
+   ```bash
+   GPU_WORKER=runpod RUNPOD_ENDPOINT_ID=... RUNPOD_API_KEY=... node scripts/eval/voice-run.mjs \
+     --data-dir "$(mktemp -d)" --source f1_row_straight.wav --voice f2_row_straight.wav --start 1 --end 7 --out cuda.wav
+   node scripts/eval/voice-eval.mjs --source f1_row_straight.wav --source-start 1 --source-end 7 --converted cuda.wav \
+     --reference f2_row_straight.wav --data-dir <DATA_DIR with the WeSpeaker model>
+   ```
+6. **Pass criteria.** The run's JSON reports `"device":"cuda"` (the worker reports it; `cpu` means the endpoint got no GPU);
+   `voice-eval` passes every check in its header (exact length, finite and unclipped, median F0 error <= 100 cents with
+   >= 80% of voiced frames kept, onsets within 50 ms, similarity gain >= 0.05); total time under 120 s after the cold
+   start; the endpoint shows one request, COMPLETED, and a bill matching a few seconds.
+7. **Logs.** RunPod console, endpoint, *Requests* and *Logs* (worker stdout, one line per job; the handler never prints
+   audio); the studio's server log (job failures, never audio or the key); `--out` file and the JSON line from
+   `voice-run.mjs`.
+8. **Teardown.** Set the endpoint's max workers to 0 or delete it; delete the API key; check *Billing* shows no running
+   pod and the expected charge; delete the image from the registry if it is not meant to stay.
+
+Until step 6 passes, treat RunPod execution as `BLOCKED_EXTERNAL`: the code path is exercised against a mocked
+provider and against the same container on CPU, which is not the same thing.

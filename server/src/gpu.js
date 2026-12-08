@@ -20,7 +20,8 @@ function workerMessage(e) {
   const text = typeof e === 'string' ? e : e && typeof e === 'object' ? e.error_message ?? e.message ?? e.error ?? JSON.stringify(e) : String(e);
   const lines = String(typeof text === 'string' ? text : JSON.stringify(text)).split('\n').map((l) => l.trim()).filter(Boolean);
   const line = lines[0]?.startsWith('Traceback') ? lines[lines.length - 1] : lines[0]; // a traceback ends with what went wrong
-  return (line || 'no details').slice(0, 300);
+  // a failure message can quote its input: never carry audio (long base64 runs) into logs or replies
+  return (line || 'no details').replace(/[A-Za-z0-9+/=]{80,}/g, '[data]').slice(0, 300);
 }
 
 /**
@@ -110,37 +111,62 @@ export function createGpuClient({ mode, url = '', endpointId = '', apiKey = '', 
   }
 
   async function runHosted(body, { signal, deadline, limit, onProgress }) {
-    const r = await call('POST', '/run', body, { signal });
+    let r;
+    try {
+      r = await call('POST', '/run', body, { signal });
+    } catch (e) {
+      if (signal?.aborted) throw new Error('The GPU job was stopped');
+      // the request may have reached RunPod before the reply was lost: its job id is unknown, so it can be neither polled
+      // nor cancelled, and submitting again could bill twice
+      throw new Error(`RunPod did not confirm the job (${e.cause?.code || e.code || e.name || 'no reply'}). It may still be running there; it was NOT submitted again. Check the endpoint's requests in the RunPod console.`);
+    }
     if (r.status === 401 || r.status === 403) throw new Error('RunPod refused the API key (RUNPOD_API_KEY)');
-    if (r.status !== 200 || typeof r.body?.id !== 'string' || !r.body.id) throw new Error(`RunPod didn't take the job (HTTP ${r.status}: ${workerMessage(r.body ?? r.text)})`);
+    if (r.status === 200 && (typeof r.body?.id !== 'string' || !r.body.id)) {
+      throw new Error('RunPod answered without a job id. The job may have been created; it was NOT submitted again. Check the endpoint\'s requests in the RunPod console.');
+    }
+    if (r.status !== 200) throw new Error(`RunPod didn't take the job (HTTP ${r.status}: ${workerMessage(r.body ?? r.text)})`);
     const id = r.body.id;
     const path = `/status/${encodeURIComponent(id)}`;
     let wait = pollMs[0];
     let last = r.body.status;
+    let ended = false; // the provider has said the job is over: there is nothing left to cancel
     onProgress?.({ status: last });
+    /** One status call: the job's state, or null when it could not be read (a dropped poll, 429/5xx). */
+    async function poll(opts) {
+      let s;
+      try {
+        s = await call('GET', path, undefined, opts);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        return null; // a dropped poll: the job itself is still fine
+      }
+      if (s.status === 404) { ended = true; throw new Error('The GPU job is gone from RunPod (it expired before it finished)'); }
+      if (s.status === 429 || s.status >= 500 || !s.body) return null;
+      if (s.status !== 200) throw new Error(`RunPod answered HTTP ${s.status} about the job: ${workerMessage(s.body ?? s.text)}`);
+      return s.body;
+    }
+    const finish = (job) => { ended = true; return settle(job); };
     try {
       for (;;) {
         const left = deadline - Date.now();
-        if (left <= 0) throw new Error(`The GPU job took longer than ${Math.round(limit / 1000)} s and was cancelled`);
+        if (left <= 0) {
+          // the job may have finished just now: one last look before it is cancelled (and its result lost)
+          const job = await poll({ timeout: 5000 }).catch(() => null);
+          if (job?.status === 'COMPLETED') return finish(job);
+          throw new Error(`The GPU job took longer than ${Math.round(limit / 1000)} s and was cancelled`);
+        }
         await sleep(Math.min(wait, left), undefined, { signal });
         wait = Math.min(pollMs[1], Math.round(wait * 1.5));
-        let s;
-        try {
-          s = await call('GET', path, undefined, { signal });
-        } catch (e) {
-          if (signal?.aborted) throw e;
-          continue; // a dropped poll: the job itself is still fine
-        }
-        if (s.status === 404) throw new Error('The GPU job is gone from RunPod (it expired before it finished)');
-        if (s.status === 429 || s.status >= 500 || !s.body) continue;
-        if (s.status !== 200) throw new Error(`RunPod answered HTTP ${s.status} about the job: ${workerMessage(s.body ?? s.text)}`);
-        if (s.body.status !== last) onProgress?.({ status: (last = s.body.status) });
-        if (s.body.status === 'IN_QUEUE' || s.body.status === 'IN_PROGRESS') continue;
-        return settle(s.body);
+        const job = await poll({ signal });
+        if (!job) continue;
+        if (job.status !== last) onProgress?.({ status: (last = job.status) });
+        if (job.status === 'IN_QUEUE' || job.status === 'IN_PROGRESS') continue;
+        return finish(job);
       }
     } catch (e) {
-      // stop it (best effort, never waited on for long) so it doesn't run on, and bill, for nothing
-      await call('POST', `/cancel/${encodeURIComponent(id)}`, undefined, { timeout: 5000 }).catch(() => {});
+      // stop it (best effort, never waited on for long) so it doesn't run on, and bill, for nothing; a job the provider
+      // already ended needs no cancel, and a late COMPLETED after this point is nobody's: the caller has moved on
+      if (!ended) await call('POST', `/cancel/${encodeURIComponent(id)}`, undefined, { timeout: 5000 }).catch(() => {});
       throw signal?.aborted ? new Error('The GPU job was stopped') : e;
     }
   }

@@ -14,6 +14,8 @@ import { VERSION } from './mcp/tools.js';
 import { describeSample } from './samples.js';
 import { httpError, wrap } from './errors.js';
 import { createVoiceJobs } from './voiceConvert.js';
+import { createSeparationJobs } from './speakerSplit.js';
+import { planReplacementFor, planStemPlacement } from './replacePlan.js';
 import { workletModule } from './plugins.js';
 
 /** Routes that may carry big JSON bodies (project edits and imports); parsed after authentication. */
@@ -40,6 +42,7 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
   const pluginsAllowed = () => !!plugins && config.pluginsEnabled !== false && users.settings.allowPlugins !== false;
   const backendFor = (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, speech, plugins, pluginsAllowed, gpu });
   const voiceJobs = createVoiceJobs({ samples, gpu });
+  const separationJobs = createSeparationJobs({ samples, speech });
   const pluginUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
 
   r.get('/health', (req, res) => res.json({ ok: true }));
@@ -409,8 +412,40 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
   r.post('/samples/:id/speakers', largeJson, wrap(async (req, res) => res.json(await backendFor(req.user).analyzeSpeakers(req.params.id, req.body || {}))));
   // a passage in another voice (GPU worker): checked, then run on as a job the client polls (it can take many minutes)
   r.post('/samples/:id/voice', wrap(async (req, res) => res.status(202).json(voiceJobs.start(req.user.id, req.params.id, req.body || {}))));
+  r.get('/voice-jobs', (req, res) => res.json(voiceJobs.list(req.user.id))); // after a reload: what is still running or waiting to be accepted
   r.get('/voice-jobs/:id', wrap(async (req, res) => res.json(voiceJobs.get(req.params.id, req.user.id))));
   r.delete('/voice-jobs/:id', wrap(async (req, res) => res.json(voiceJobs.cancel(req.params.id, req.user.id))));
+  // the playlist edits that put a finished conversion over its source clip (one batch: the caller dispatches it as one undo step)
+  r.post('/voice-jobs/:id/replacement', wrap(async (req, res) => {
+    const job = voiceJobs.get(req.params.id, req.user.id);
+    if (job.state !== 'done') throw httpError(409, `This conversion is ${job.state}: only a finished one can replace a passage`);
+    const { projectId, clipId } = req.body || {};
+    if (typeof projectId !== 'string' || typeof clipId !== 'string') throw httpError(400, 'projectId and clipId are required');
+    const project = await store.getOwned(projectId, req.user.id);
+    try {
+      res.json(planReplacementFor(project, clipId, job.result));
+    } catch (e) {
+      throw e.status ? e : httpError(400, e.message);
+    }
+  }));
+  // vocal / accompaniment separation: a job like a conversion
+  r.post('/samples/:id/separate-vocals', wrap(async (req, res) => res.status(202).json(separationJobs.start(req.user.id, req.params.id, req.body || {}))));
+  r.get('/separation-jobs', (req, res) => res.json(separationJobs.list(req.user.id)));
+  r.get('/separation-jobs/:id', wrap(async (req, res) => res.json(separationJobs.get(req.params.id, req.user.id))));
+  r.delete('/separation-jobs/:id', wrap(async (req, res) => res.json(separationJobs.cancel(req.params.id, req.user.id))));
+  r.post('/separation-jobs/:id/placement', wrap(async (req, res) => {
+    const job = separationJobs.get(req.params.id, req.user.id);
+    if (job.state !== 'done') throw httpError(409, `This separation is ${job.state}: only a finished one can be placed`);
+    const { projectId, clipId } = req.body || {};
+    if (typeof projectId !== 'string' || typeof clipId !== 'string') throw httpError(400, 'projectId and clipId are required');
+    const project = await store.getOwned(projectId, req.user.id);
+    const { jobId, vocals, accompaniment } = job.result;
+    try {
+      res.json(planStemPlacement({ project, clipId, jobId, stems: { vocals: vocals.sampleId, accompaniment: accompaniment.sampleId } }));
+    } catch (e) {
+      throw e.status ? e : httpError(400, e.message);
+    }
+  }));
   // new audio for an existing sample (the wave editor's "Replace original"): every project using it hears the change
   // the sample must be the caller's before a (possibly large) upload is read
   const ownSample = (req, res, next) => { try { samples.get(req.params.id, req.user.id); next(); } catch (e) { next(e); } };

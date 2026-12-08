@@ -192,3 +192,8 @@ def convert(source, reference, steps, pitch_shift=0, auto_pitch=False):
         if _model is None:
             _model = SeedVC(torch.device("cuda" if torch.cuda.is_available() else "cpu"))
         return _model.convert(source, reference, steps, pitch_shift=pitch_shift, auto_pitch=auto_pitch)
+
+
+def device_name():
+    """"cuda" or "cpu": where the loaded model runs (what a job's result reports, so a CPU run is never taken for CUDA)."""
+    return _model.device.type if _model is not None else None

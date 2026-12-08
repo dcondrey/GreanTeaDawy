@@ -1,7 +1,9 @@
 // Speaker analysis of a library sample: who speaks when, optionally with each speaker's audio saved as new samples.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { httpError } from './errors.js';
+import { createSlots, createJobTracker } from './longJobs.js';
 
 const MAX_SAMPLE_BYTES = 1536 * 1024 * 1024;
 
@@ -57,7 +59,7 @@ export async function analyzeSampleSpeakers({ samples, speech, userId, sampleId,
   if (size > MAX_SAMPLE_BYTES) throw httpError(413, 'This sample is too large to analyse');
   const result = await speech.analyze(await fs.readFile(file), options);
   const { stems, ...analysis } = result;
-  const out = { sample: { id: item.id, name: item.name }, ...analysis, stems: [] };
+  const out = { operation: 'diarization', limitations: DIARIZATION_LIMITS, sample: { id: item.id, name: item.name }, ...analysis, stems: [] };
   if (!stems.length) return out;
 
   const made = [];
@@ -82,4 +84,91 @@ export async function analyzeSampleSpeakers({ samples, speech, userId, sampleId,
   }
   out.folder = folder ? { id: folder.id, name: folder.name } : null;
   return out;
+}
+
+/** What vocal/accompaniment separation is, and is not: shown in the studio and returned by the API and MCP tool. */
+export const SEPARATION_LIMITS = [
+  'Two stems only: vocals and accompaniment (Spleeter 2-stem, a general music model: it is not trained to tell singers apart).',
+  'Every voice, however many sing at once, ends up together in the vocals stem. Overlapping singers are NOT separated (measured: scripts/eval, docs/vocal-tools.md).',
+  'Stems are estimates: some vocal remains in the accompaniment and the other way round. Both are as long as the source and start where it starts.'
+];
+/** What speaker analysis is, and is not. */
+export const DIARIZATION_LIMITS = [
+  'Diarization says who is active when (pyannote segmentation + WeSpeaker embeddings). It was built for speech and can mislabel singing.',
+  'A speaker\'s track is the mixed recording gated to that speaker\'s turns, not a separated voice. Where people overlap, every involved speaker\'s track keeps all of it: those stretches are unresolved, not separated. Music stays too, unless the vocals were separated first.'
+];
+const separationSlots = createSlots(2, 'vocal separations');
+
+/**
+ * Split a WAV sample into vocals and accompaniment, saved as two new samples in a folder of their own: same length, rate
+ * and start as the source, so they line up when placed where the source plays. Resolves
+ * { mode, model, limitations, duration, source, vocals, accompaniment, folder, jobId }.
+ * `signal` abandons the work: the native analysis can't be interrupted, but its output is dropped and nothing is saved.
+ */
+export async function separateSampleVocals({ samples, speech, userId, sampleId, body = {}, signal, jobId = randomUUID() }) {
+  const item = samples.get(sampleId, userId);
+  const file = samples.filePath(sampleId, userId);
+  if (path.extname(file).toLowerCase() !== '.wav') {
+    throw httpError(415, `"${item.name}" is not a WAV file. Open it in the wave editor and save a WAV copy, then separate that.`);
+  }
+  if (body.bitDepth !== undefined && body.bitDepth !== 16 && body.bitDepth !== 24) throw httpError(400, 'bitDepth must be 16 or 24');
+  const release = separationSlots.take(userId); // taken before the first await, so a second start sees it
+  let result = null;
+  try {
+    const { size } = await fs.stat(file);
+    if (size > MAX_SAMPLE_BYTES) throw httpError(413, 'This sample is too large to separate');
+    result = await speech.separate(await fs.readFile(file), { bitDepth: body.bitDepth ?? 24 });
+  } catch (e) {
+    release();
+    throw e;
+  }
+  const made = [];
+  let folder = null;
+  try {
+    signal?.throwIfAborted();
+    folder = await samples.addFolder(userId, `Vocals · ${item.name}`, { unique: true }).catch(() => null);
+    const out = {};
+    for (const stem of result.stems) {
+      const added = await samples.add({
+        buffer: await fs.readFile(stem.file), originalName: `${item.name} - ${stem.kind}.wav`, mime: 'audio/wav', ownerId: userId,
+        folderId: folder?.id ?? null, name: `${item.name} - ${stem.kind}`
+      });
+      made.push(added);
+      added.provenance = {
+        kind: 'vocal-separation', mode: result.mode, model: result.model, modelLicense: 'MIT (Spleeter code and weights, see docs/vocal-tools.md)',
+        jobId, createdAt: new Date().toISOString(), stem: stem.kind, source: { sampleId: item.id, name: item.name, start: 0 }, limitations: SEPARATION_LIMITS
+      };
+      out[stem.kind] = { sampleId: added.id, name: added.name };
+    }
+    await samples.save(userId);
+    signal?.throwIfAborted();
+    return {
+      jobId, mode: result.mode, model: result.model, limitations: SEPARATION_LIMITS, duration: result.duration, sampleRate: result.sampleRate,
+      source: { id: item.id, name: item.name }, vocals: out.vocals, accompaniment: out.accompaniment, folder: folder ? { id: folder.id, name: folder.name } : null
+    };
+  } catch (e) {
+    await samples.removeMany(made.map((m) => m.id), userId).catch(() => {});
+    if (folder) await samples.removeFolder(folder.id, userId).catch(() => {});
+    throw e;
+  } finally {
+    release();
+    await Promise.all(result.stems.map((s) => fs.rm(s.file, { force: true })));
+  }
+}
+
+/** Vocal separation as polled jobs (see longJobs.js): minutes of work on a long recording. */
+export function createSeparationJobs({ samples, speech }) {
+  const tracker = createJobTracker({
+    slots: separationSlots,
+    discard: async (result, job) => { await samples.removeMany([result.vocals.sampleId, result.accompaniment.sampleId], job.userId); }
+  });
+  return {
+    start(userId, sampleId, body) {
+      samples.get(sampleId, userId); // 404 for a foreign sample, before anything is queued
+      return tracker.start(userId, 'separation', ({ jobId, signal }) => separateSampleVocals({ samples, speech, userId, sampleId, body, signal, jobId }));
+    },
+    get: (id, userId) => tracker.get(id, userId),
+    list: (userId) => tracker.list(userId, 'separation'),
+    cancel: (id, userId) => tracker.cancel(id, userId)
+  };
 }

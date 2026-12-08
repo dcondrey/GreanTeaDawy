@@ -199,3 +199,90 @@ test('the worker container: voice-convert keeps the passage\'s length, silence s
   assert.equal(silent.length, Math.floor(RATE / 512) * 512);
   assert.ok(silent.every((v) => v === 0));
 });
+
+// ---- job lifecycle against a mocked provider (necessary for the edge cases; NOT evidence of live inference) ----
+
+test('RunPod: a lost reply to /run is never answered by submitting again, and says the job may still run', async () => {
+  const { gpu, calls } = runpod((req) => (req.method === 'POST' ? Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } }) : { body: {} }));
+  await assert.rejects(gpu.run({ kind: 'echo' }), (e) => /did not confirm/.test(e.message) && /may still be running/.test(e.message) && /NOT submitted again/.test(e.message) && !e.message.includes(KEY));
+  assert.equal(posts(calls, 'run'), 1);
+  assert.equal(posts(calls, 'cancel'), 0, 'no job id is known, so nothing can be cancelled');
+  // a 200 without an id is just as ambiguous
+  const odd = runpod((req) => (req.method === 'POST' ? { body: { status: 'IN_QUEUE' } } : { body: {} }));
+  await assert.rejects(odd.gpu.run({ kind: 'echo' }), /may have been created/);
+  assert.equal(posts(odd.calls, 'run'), 1);
+});
+
+test('RunPod: a job the provider already ended is not cancelled; a failure body is short and carries no audio or key', async () => {
+  const audio = Buffer.alloc(3000, 7).toString('base64');
+  const failed = runpod((req) => (req.method === 'POST' ? { body: { id: 'j' } } : { body: { id: 'j', status: 'FAILED', error: `ValueError: bad input ${audio} ${KEY}`.slice(0, 5000) } }));
+  await assert.rejects(failed.gpu.run({ kind: 'echo' }), (e) => e.message.length < 400 && !e.message.includes(audio.slice(0, 100)) && /\[data\]/.test(e.message));
+  assert.equal(posts(failed.calls, 'cancel'), 0);
+  for (const status of ['CANCELLED', 'TIMED_OUT']) {
+    const r = runpod((req) => (req.method === 'POST' ? { body: { id: 'j' } } : { body: { id: 'j', status } }));
+    await assert.rejects(r.gpu.run({ kind: 'echo' }));
+    assert.equal(posts(r.calls, 'cancel'), 0, status);
+  }
+  const gone = runpod((req) => (req.method === 'POST' ? { body: { id: 'j' } } : { status: 404, body: {} }));
+  await assert.rejects(gone.gpu.run({ kind: 'echo' }), /gone from RunPod/);
+  assert.equal(posts(gone.calls, 'cancel'), 0);
+});
+
+test('RunPod: cancelled by the caller, a late COMPLETED is nobody\'s: one cancel, no result', async () => {
+  const stop = new AbortController();
+  let polls = 0;
+  const { gpu, calls } = runpod((req) => {
+    if (req.method === 'POST' && req.path.endsWith('/run')) return { body: { id: 'j', status: 'IN_QUEUE' } };
+    if (req.method === 'POST') return { body: { id: 'j', status: 'CANCELLED' } };
+    polls++;
+    if (polls === 2) queueMicrotask(() => stop.abort());
+    return { body: { id: 'j', status: polls > 4 ? 'COMPLETED' : 'IN_PROGRESS', output: { audio: 'late' } } };
+  });
+  await assert.rejects(gpu.run({ kind: 'echo' }, { signal: stop.signal }), /stopped/);
+  assert.equal(posts(calls, 'cancel'), 1);
+  assert.equal(posts(calls, 'run'), 1);
+  assert.ok(polls <= 4, 'it stopped asking once stopped');
+});
+
+test('RunPod: at the deadline one last look rescues a job that just finished; otherwise it is cancelled once; polling is bounded', async () => {
+  const stuck = runpod((req) => (req.method === 'POST' ? { body: { id: 'j' } } : { body: { id: 'j', status: 'IN_PROGRESS' } }), { pollMs: [5, 5] });
+  await assert.rejects(stuck.gpu.run({ kind: 'echo' }, { timeoutMs: 60 }), /took longer than/);
+  assert.equal(posts(stuck.calls, 'cancel'), 1);
+  const polls = stuck.calls.filter((c) => c.method === 'GET').length;
+  assert.ok(polls >= 3 && polls <= 20, `bounded polling: ${polls} polls in 60 ms`);
+  // a job that completes between the last poll and the deadline is delivered, and not cancelled
+  const t0 = Date.now();
+  const edge = runpod((req) => (req.method === 'POST' ? { body: { id: 'j' } } : { body: { id: 'j', status: Date.now() >= t0 + 60 ? 'COMPLETED' : 'IN_PROGRESS', output: { done: true } } }), { pollMs: [200, 200] });
+  assert.deepEqual(await edge.gpu.run({ kind: 'echo' }, { timeoutMs: 60 }), { done: true });
+  assert.equal(posts(edge.calls, 'cancel'), 0);
+});
+
+test('the 10 MB limit is checked on the JSON actually sent: limit-1, limit and limit+1, in both modes', async () => {
+  const overhead = (mode) => {
+    const input = { kind: 'echo', audio: '' };
+    return Buffer.byteLength(JSON.stringify(mode === 'runpod' ? { input, policy: { executionTimeout: 600000, ttl: 1200000 } } : { input }));
+  };
+  for (const mode of ['runpod', 'local']) {
+    const room = GPU_MAX_PAYLOAD - overhead(mode);
+    for (const [extra, allowed] of [[-1, true], [0, true], [1, false]]) {
+      const seen = [];
+      const fetchImpl = async (url, init) => {
+        if (init.body) seen.push(Buffer.byteLength(init.body));
+        return new Response(JSON.stringify(mode === 'runpod' && url.endsWith('/run') ? { id: 'j' } : { id: 'j', status: 'COMPLETED', output: { ok: 1 } }), { status: 200 });
+      };
+      const gpu = createGpuClient({ mode, endpointId: EP, apiKey: KEY, url: 'http://127.0.0.1:8000', fetchImpl, pollMs: [1, 2] });
+      const job = gpu.run({ kind: 'echo', audio: 'a'.repeat(room + extra) }, { timeoutMs: 600000 });
+      if (allowed) { await job; assert.equal(seen[0], GPU_MAX_PAYLOAD + extra, `${mode} ${extra}`); } else {
+        await assert.rejects(job, /too large/);
+        assert.equal(seen.length, 0, 'nothing is sent');
+      }
+    }
+  }
+});
+
+test('the largest voice job (30 s part + 25 s reference, base64 in JSON) fits under the limit with room to spare', () => {
+  const wavBytes = (seconds) => 44 + Math.round(seconds * 44100) * 2; // mono 16-bit 44.1 kHz, as voice-worker.js writes it
+  const b64 = (n) => Math.ceil(n / 3) * 4;
+  const body = JSON.stringify({ input: { kind: 'voice-convert', audio: 'a'.repeat(b64(wavBytes(30))), voice: 'a'.repeat(b64(wavBytes(25))), pitchShift: -24, autoPitch: true, steps: 100 }, policy: { executionTimeout: 600000, ttl: 1200000 } });
+  assert.ok(Buffer.byteLength(body) < GPU_MAX_PAYLOAD * 0.7, `${Buffer.byteLength(body)} bytes`);
+});

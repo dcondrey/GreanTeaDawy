@@ -163,6 +163,28 @@ export function createSpeech({ dataDir, threads = 0, jobs = 0 }) {
      * { mode, duration, sampleRate, speakers, segments, overlaps, turns, stems: [{ speaker, file }] }: with `isolate`,
      * each speaker's WAV is a file the caller reads and removes.
      */
+    /**
+     * Vocals and accompaniment of a WAV (Buffer), each as long as the input: resolves { mode, model, duration, sampleRate,
+     * stems: [{ kind: 'vocals' | 'accompaniment', file }] }; the caller reads and removes the files. It does NOT tell
+     * singers apart: every voice ends up in the vocals stem.
+     */
+    async separate(bytes, { bitDepth = 24 } = {}) {
+      if (!engineInstalled()) throw httpError(409, 'Vocal separation needs the optional sherpa-onnx-node package (npm install in the server folder, on Windows, macOS or glibc Linux).');
+      const paths = await installedPaths(['vocals']);
+      if (!paths.vocals) throw httpError(409, `Missing speech model: ${SPEECH_MODELS.vocals.label}. Install with "npm run speech:models" or from the Samples menu.`);
+      const stems = { dir: stemsDir, tag: randomUUID() };
+      await prepareStems();
+      if (pool.waiting >= MAX_QUEUED) throw httpError(429, 'Too many speech analyses are waiting; try again in a minute');
+      const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      return pool.run({ bytes: copy, options: { separate: true, bitDepth }, paths, stems }, [copy]).then((m) => {
+        if (!m.ok) throw workerError(m);
+        return m.result;
+      }).catch(async (e) => {
+        if (e.stopped) e.stopped.then(() => discardStems(stems.tag));
+        else await discardStems(stems.tag);
+        throw e;
+      });
+    },
     async analyze(bytes, options = {}) {
       let need;
       try {
