@@ -174,13 +174,12 @@ test('a hanging ffmpeg is killed after the timeout and runs are limited to maxJo
 
   // a waiting run reserves no output name while the one holding the slot is still going
   const g = createFfmpeg({ path: fake, maxJobs: 1 });
-  const held = g.convert({ input, format: 'mp3', metadata: { title: 'HOLD' } });
-  const queued = g.convert({ input, format: 'aac' });
-  await started('x.mp3');
-  assert.deepEqual(await outputs(/\.m4a$/), []);
+  // (which one gets the slot first follows when its ffmpeg status check resolves, not call order)
+  const pair = ['mp3', 'aac'].map((format) => g.convert({ input, format, metadata: { title: 'HOLD' } }));
+  while ((await outputs(/\.(mp3|m4a)\.started$/)).length === 0) await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await outputs(/\.(mp3|m4a)$/)).length, 1);
   await fs.writeFile(release, '');
-  assert.equal((await held).name, 'x.mp3');
-  assert.equal((await queued).name, 'x.m4a');
+  assert.deepEqual((await Promise.all(pair)).map((r) => r.name), ['x.mp3', 'x.m4a']);
   await fs.rm(release);
 
   // one user can't fill the queue, and waiting conversions don't leave placeholder files
@@ -190,7 +189,8 @@ test('a hanging ffmpeg is killed after the timeout and runs are limited to maxJo
   assert.deepEqual(await outputs(/\.flac$/), ['x.flac']); // only the running one has an output file
   const other = g.convert({ input, format: 'mp3', owner: 'u2' }); // other users still queue
   await fs.writeFile(release, '');
-  assert.deepEqual((await Promise.all(runs)).map((r) => r.name), ['x.flac', 'x-2.flac', 'x-3.flac']);
+  // which waiting run gets the slot first follows when its ffmpeg status check resolves, not call order
+  assert.deepEqual((await Promise.all(runs)).map((r) => r.name).sort(), ['x-2.flac', 'x-3.flac', 'x.flac']);
   assert.equal((await other).name, 'x-2.mp3');
 });
 
