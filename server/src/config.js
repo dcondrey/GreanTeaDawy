@@ -45,6 +45,8 @@ export function loadConfig(env = process.env) {
         ? env.ALLOWED_HOSTS.split(',').map((s) => s.trim()).filter(Boolean)
         : isLoopback(host) ? ['localhost', '127.0.0.1', '[::1]'] : null,
     maxUploadMb: envInt(env.MAX_UPLOAD_MB, 50, 1, 2048),
+    // disk space one user's exports (renders, stems, conversions, MIDI) may take; 0 = no limit
+    maxExportsMb: envInt(env.MAX_EXPORTS_MB, 20480, 0, 1024 * 1024),
     // Express "trust proxy" (set when running behind a reverse proxy / tunnel so HTTPS + client IPs are detected)
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     sessionTtlDays: envInt(env.SESSION_TTL_DAYS, 30, 1, 3650),

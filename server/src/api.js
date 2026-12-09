@@ -26,7 +26,34 @@ const largeJson = express.json({ limit: '20mb' });
 
 export function createApiRouter({ store, samples, users, hub, auth, config, publicUrl, ffmpeg = defaultFfmpeg(), speech = defaultSpeech(store.dataDir), plugins = null, gpu = null }) {
   const r = express.Router();
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
+  const memoryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
+  // uploads are held in memory: at most ~512 MB of them at once (and 2 per user), the rest are told to retry
+  const maxUploads = Math.max(2, Math.floor(512 / config.maxUploadMb));
+  const uploading = new Map(); // userId -> uploads in progress
+  let uploadsInFlight = 0;
+  const upload = {
+    single: (field) => {
+      const parse = memoryUpload.single(field);
+      return (req, res, next) => {
+        const mine = uploading.get(req.user.id) || 0;
+        if (uploadsInFlight >= maxUploads || mine >= 2) return next(httpError(429, 'Too many uploads at once: wait for the current ones to finish'));
+        uploadsInFlight++;
+        uploading.set(req.user.id, mine + 1);
+        let done = false;
+        const release = () => {
+          if (done) return;
+          done = true;
+          uploadsInFlight--;
+          const n = (uploading.get(req.user.id) || 1) - 1;
+          if (n > 0) uploading.set(req.user.id, n);
+          else uploading.delete(req.user.id);
+        };
+        res.once('finish', release);
+        res.once('close', release);
+        parse(req, res, next);
+      };
+    }
+  };
   // rendered mixdowns can be large: stream them to a temp file in the user's exports folder instead of memory
   const renderUpload = multer({
     storage: multer.diskStorage({
@@ -38,6 +65,27 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     }),
     // the WAV (RIFF) format's own limit: long multichannel spatial renders get big (7.1.4 ≈ 100 MB per minute)
     limits: { fileSize: 4095 * 1024 * 1024, files: 1, fieldSize: 2 * 1024 * 1024 }
+  });
+  // a user's exports folder may hold at most config.maxExportsMb (0 = no limit): checked before an upload is read
+  // (from what is stored plus the declared length) and again once its real size is known
+  const exportQuota = (config.maxExportsMb ?? 0) * 1024 * 1024;
+  const quotaError = () => httpError(413, `Your exports use more than ${config.maxExportsMb} MB: delete old exports (GET/DELETE /api/exports) and try again`);
+  // stored exports only: uploads still in progress (.part) are counted when they are saved (saveRender, one at a time)
+  async function exportsUsage(userId) {
+    const dir = exportsDir(store.dataDir, userId);
+    let total = 0;
+    let files = [];
+    try { files = await fs.readdir(dir); } catch { return 0; }
+    for (const f of files) {
+      if (f.startsWith('.upload-') && f.endsWith('.part')) continue;
+      const p = path.join(dir, f);
+      try { total += (await fs.stat(p)).size; } catch { /* removed meanwhile */ }
+    }
+    return total;
+  }
+  const exportRoom = wrap(async (req, res, next) => {
+    if (exportQuota && (await exportsUsage(req.user.id)) + (Number(req.headers['content-length']) || 0) > exportQuota) throw quotaError();
+    next();
   });
   const pluginsAllowed = () => !!plugins && config.pluginsEnabled !== false && users.settings.allowPlugins !== false;
   const backendFor = (user) => createLocalBackend({ store, samples, users, hub, user, publicUrl, ffmpeg, speech, plugins, pluginsAllowed, gpu });
@@ -152,8 +200,20 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
    * The name is reserved with an exclusive create (fails if it exists) and the upload renamed over the placeholder,
    * so two uploads can never take the same name — without hard links, which some filesystems don't support.
    */
-  async function saveRender(req, baseName, { stamp = false } = {}) {
+  // one save per user at a time: the quota check and the rename must not interleave with another upload's, or two
+  // concurrent uploads could each see room for itself
+  const saving = new Map(); // userId -> tail of that user's save chain
+  function saveRender(req, baseName, opts) {
+    const id = req.user.id;
+    const run = (saving.get(id) || Promise.resolve()).then(() => saveRenderNow(req, baseName, opts));
+    const tail = run.catch(() => {});
+    saving.set(id, tail);
+    tail.then(() => { if (saving.get(id) === tail) saving.delete(id); });
+    return run;
+  }
+  async function saveRenderNow(req, baseName, { stamp = false } = {}) {
     const part = req.file.path;
+    if (exportQuota && (await exportsUsage(req.user.id)) + req.file.size > exportQuota) throw quotaError();
     const head = Buffer.alloc(12);
     const fh = await fs.open(part, 'r');
     try { await fh.read(head, 0, 12, 0); } finally { await fh.close(); }
@@ -216,7 +276,7 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     throw httpError(409, 'Too many exports with that name');
   }
 
-  r.post('/jobs/:id/result', jobExists, renderUpload.single('file'), wrap(async (req, res) => {
+  r.post('/jobs/:id/result', jobExists, exportRoom, renderUpload.single('file'), wrap(async (req, res) => {
     const part = req.file?.path;
     try {
       const job = hub.getJob(req.params.id, req.user.id);
@@ -235,7 +295,7 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
   }));
 
   // extra files of a running job (one stem per request, so the browser never holds them all at once)
-  r.post('/jobs/:id/files', jobExists, renderUpload.single('file'), wrap(async (req, res) => {
+  r.post('/jobs/:id/files', jobExists, exportRoom, renderUpload.single('file'), wrap(async (req, res) => {
     const part = req.file?.path;
     try {
       const job = hub.getJob(req.params.id, req.user.id);
@@ -337,13 +397,14 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     try { files = await fs.readdir(dir); } catch { /* none yet */ }
     const out = [];
     for (const f of files.filter((x) => EXPORT_NAME.test(x))) {
-      const st = await fs.stat(path.join(dir, f));
+      const st = await fs.stat(path.join(dir, f)).catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+      if (!st) continue; // deleted while listing
       out.push({ name: f, bytes: st.size, createdAt: st.mtime.toISOString(), url: `/api/exports/${encodeURIComponent(f)}` });
     }
     res.json(out.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   }));
   // a WAV rendered in the browser (e.g. stems from the File menu) saved into the user's exports
-  r.post('/exports', renderUpload.single('file'), wrap(async (req, res) => {
+  r.post('/exports', exportRoom, renderUpload.single('file'), wrap(async (req, res) => {
     const part = req.file?.path;
     try {
       if (!part) throw httpError(400, 'Missing "file" field');

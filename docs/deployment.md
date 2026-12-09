@@ -16,6 +16,7 @@ All settings are environment variables (or a `.env` file in the repository root 
 | `SETUP_CODE` | random, printed in the log | code required to create the first admin from another computer or through a proxy |
 | `MCP_TOKEN` | — | legacy shared MCP token (acts as the first admin; disables token-less MCP) |
 | `MAX_UPLOAD_MB` | `50` | max sample upload |
+| `MAX_EXPORTS_MB` | `20480` | disk space one user's exports may take (renders, stems, conversions); `0` = no limit |
 | `FFMPEG_PATH` | `ffmpeg` on the `PATH` | ffmpeg for MP3/AAC/Ogg/Opus/FLAC/ALAC/AIFF exports; `off` disables (WAV always works) |
 | `FFMPEG_TIMEOUT_SEC` | `300` | a conversion that takes longer is killed |
 | `FFMPEG_MAX_JOBS` | `2` | conversions at the same time (others queue) |

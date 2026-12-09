@@ -116,6 +116,7 @@ export const api = {
   removePlugin: (id) => req('DELETE', `/api/plugins/${e(id)}`),
   pluginCode: async (id) => {
     const res = await fetch(`/api/plugins/${e(id)}/code`, { credentials: 'same-origin' });
+    if (res.status === 401) onUnauthorized();
     if (!res.ok) throw new ApiError(`Could not load the generator (${res.status})`, res.status);
     return res.text();
   },

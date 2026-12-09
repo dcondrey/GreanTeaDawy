@@ -13,6 +13,18 @@
   stored file is fsynced before it replaces the old one, and shutdown waits for saves already running.
 - Deleting two of a user's projects at once can no longer leave them with none, and an op re-sent after a reconnect
   while its first copy is still applying is acknowledged instead of applied twice.
+- Each user's exports may use at most `MAX_EXPORTS_MB` (default 20480; 0 = no limit): an upload over it gets 413 before
+  it is read. Two uploads at once are saved one after the other, so together they can't go over it either; uploads
+  still in progress no longer count against it. The exports list no longer fails when a file is deleted while it is listed.
+- Space on a toolbar button reached with the keyboard presses that button; after a mouse click Space is still play/stop.
+- Project size limits (500 channels, 999 patterns, 50000 clips, 1000 automation clips, 8192 notes per channel in a
+  pattern): edits stop at them, and an import or replacement over them is refused with a message instead of
+  truncated. Unknown top-level fields of an imported project are dropped.
+- Sample uploads held in memory are limited to about 512 MB at once (2 per user; others get 429); sample lookups use an
+  index, and `samples/index.json` is written compactly.
+- The stdio MCP server, editing files directly while the web server is down, reloads them after the web server has
+  run instead of writing its older copy of the sample library over the server's changes.
+- A web server starting while the stdio MCP server edits the files waits for that edit before loading data (`mcp.lock`), and stdio calls go to a starting server instead of the files. Saving a version can no longer race a project delete and leave an orphaned versions folder. The stdio MCP server no longer repeats a request the web server may already have applied (only a refused connection falls back), and reloads the files for every direct edit, so two stdio servers can't overwrite each other's samples. A web server shutting down stops taking edits before its final save and reports a failed save.
 
 ### Editing recordings
 

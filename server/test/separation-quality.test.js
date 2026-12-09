@@ -84,7 +84,10 @@ test('a separation stopped while the model runs saves nothing; at most two run p
   assert.throws(() => jobs.start('u1', src.id, {}), (e) => e.status === 429);
   assert.throws(() => jobs.start('u2', src.id, {}), (e) => e.status === 404);
   jobs.cancel(a.id, 'u1');
-  await new Promise((r) => setTimeout(r, 600));
+  // wait for the job to finish rather than a fixed time (the stub's 150 ms runs much longer under a loaded test run)
+  for (const deadline = Date.now() + 10000; jobs.get(b.id, 'u1').state === 'running' && Date.now() < deadline;) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
   assert.equal(jobs.get(a.id, 'u1').state, 'cancelled');
   assert.equal(jobs.get(b.id, 'u1').state, 'done');
   assert.equal(samples.list('u1').length, before + 2, 'only the finished job\'s two stems');

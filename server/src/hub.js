@@ -158,8 +158,10 @@ export class Hub {
       case 'subscribe': {
         const project = await this.store.getOwned(msg.projectId, client.userId);
         client.projectId = project.id;
-        if (msg.makeActive !== false) await this.users.update(client.userId, { activeProjectId: project.id });
+        // sent in the same tick as the subscription: an edit landing during the awaited save below would otherwise
+        // broadcast its ops before this (older) snapshot, and the client would stay one revision behind
         send(client.ws, { type: 'project', project });
+        if (msg.makeActive !== false) await this.users.update(client.userId, { activeProjectId: project.id });
         return;
       }
       case 'ops': {

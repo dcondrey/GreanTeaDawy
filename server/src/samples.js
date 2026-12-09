@@ -28,6 +28,10 @@ const MAX_ANALYSIS_BYTES = 64 * 1024;
 const MAX_FOLDERS = 200;
 const MAX_FOLDER_NAME = 40;
 const MAX_BULK = 500;
+// Tags come from the uploaded file and are stored in the shared index (rewritten on every change, listed to clients):
+// a multi-megabyte title would bloat both, so each tag is cut to what a library view can show.
+const MAX_TAG = 500;
+const tagText = (v) => (typeof v === 'string' ? cleanName(v.slice(0, MAX_TAG * UNITS_PER_CHAR), MAX_TAG) : v);
 
 const round = (x, d = 3) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
 
@@ -50,7 +54,7 @@ export async function readAudioMetadata(buffer, mimeType) {
       duration: round(f.duration, 3),
       tags: Object.fromEntries(Object.entries({
         title: c.title, artist: c.artist, album: c.album, genre: c.genre?.join(', '), bpm: c.bpm, key: c.key, comment: c.comment?.map((x) => (typeof x === 'string' ? x : x?.text)).filter(Boolean).join(' ')
-      }).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+      }).map(([k, v]) => [k, tagText(v)]).filter(([, v]) => v !== undefined && v !== null && v !== ''))
     };
   } catch (e) {
     return { error: `Could not read metadata: ${e.message}` };
@@ -327,8 +331,10 @@ export class SampleLibrary extends EventEmitter {
     // folders live in their own file so an older version can still read index.json
     this.foldersPath = path.join(this.dir, 'folders.json');
     this.items = [];
+    this.byId = new Map(); // id -> item (get() is called on every sample request)
     this.folders = [];
     this.replacing = new Map(); // sample id -> the replacement in progress
+    this.removedOwners = new Set(); // users deleted this run: an upload still being checked for one must not land
     this.writing = Promise.resolve();
   }
 
@@ -354,6 +360,7 @@ export class SampleLibrary extends EventEmitter {
       return v;
     };
     this.items = await readJson(this.indexPath);
+    this.reindex();
     this.folders = (await readJson(this.foldersPath)).filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string');
     // a sample whose folder is gone (hand-edited files) is simply unfiled
     const ids = new Set(this.folders.map((f) => f.id));
@@ -362,8 +369,9 @@ export class SampleLibrary extends EventEmitter {
   }
 
   save(ownerId) {
-    const json = JSON.stringify(this.items, null, 2);
-    const folders = JSON.stringify(this.folders, null, 2);
+    // compact: this file holds every user's samples and is rewritten on each change
+    const json = JSON.stringify(this.items);
+    const folders = JSON.stringify(this.folders);
     this.writing = this.writing.catch(() => {}).then(() => Promise.all([writeFileAtomic(this.indexPath, json), writeFileAtomic(this.foldersPath, folders)]));
     this.emit('changed', ownerId);
     return this.writing;
@@ -469,8 +477,13 @@ export class SampleLibrary extends EventEmitter {
     return ownerId === undefined ? this.items : this.items.filter((s) => s.ownerId === ownerId);
   }
 
+  /** Rebuild the id index after this.items was replaced or reordered. */
+  reindex() {
+    this.byId = new Map(this.items.map((s) => [s.id, s]));
+  }
+
   get(id, ownerId) {
-    const s = this.items.find((x) => x.id === id);
+    const s = this.byId.get(id);
     if (!s || (ownerId !== undefined && s.ownerId !== ownerId)) throw httpError(404, `Sample ${id} not found`);
     return s;
   }
@@ -525,6 +538,11 @@ export class SampleLibrary extends EventEmitter {
     this.checkFolderId(folderId, ownerId);
     const id = uid('smp');
     const facts = await this.ingest(id, buffer, originalName, mime);
+    if (this.removedOwners.has(ownerId)) {
+      // the account was deleted while the file was checked: removeOwner already took everything else
+      await fs.rm(path.join(this.dir, facts.file), { force: true });
+      throw httpError(404, 'User not found');
+    }
     // the folder may have been deleted while the file was analysed: then the sample is unfiled
     const fid = folderId && this.folders.some((f) => f.id === folderId && f.ownerId === ownerId) ? folderId : null;
     const fallback = path.basename(originalName || facts.file, path.extname(originalName || facts.file));
@@ -538,6 +556,7 @@ export class SampleLibrary extends EventEmitter {
       createdAt: new Date().toISOString()
     };
     this.items.unshift(item);
+    this.byId.set(item.id, item);
     await this.save(ownerId);
     return item;
   }
@@ -563,7 +582,7 @@ export class SampleLibrary extends EventEmitter {
     const s = this.get(id, ownerId);
     const oldFile = s.file;
     const facts = await this.ingest(id, buffer, originalName, mime);
-    if (!this.items.includes(s)) {
+    if (this.byId.get(s.id) !== s) {
       // deleted while the new audio was checked: don't leave its file behind (the delete already took the old one)
       await fs.rm(path.join(this.dir, facts.file), { force: true });
       throw httpError(404, `Sample ${id} not found`);
@@ -605,6 +624,7 @@ export class SampleLibrary extends EventEmitter {
   async remove(id, ownerId) {
     const s = this.get(id, ownerId);
     this.items = this.items.filter((x) => x !== s);
+    this.byId.delete(s.id);
     await this.save(s.ownerId);
     await this.removeFiles([s]);
   }
@@ -618,6 +638,7 @@ export class SampleLibrary extends EventEmitter {
     const list = uniqueIds(ids).map((id) => this.get(id, ownerId));
     const gone = new Set(list);
     this.items = this.items.filter((x) => !gone.has(x));
+    this.reindex();
     await this.save(ownerId);
     await this.removeFiles(list);
     return list.length;
@@ -631,7 +652,9 @@ export class SampleLibrary extends EventEmitter {
   /** Everything of a deleted user: samples (files too) and folders. */
   async removeOwner(ownerId) {
     const list = this.list(ownerId);
+    this.removedOwners.add(ownerId);
     this.items = this.items.filter((x) => x.ownerId !== ownerId);
+    this.reindex();
     this.folders = this.folders.filter((f) => f.ownerId !== ownerId);
     await this.save(ownerId);
     await this.removeFiles(list);

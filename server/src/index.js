@@ -18,7 +18,7 @@ import { createApiRouter, apiErrorHandlers } from './api.js';
 import { createMcpRouter } from './mcp/http.js';
 import { isLocalRequest } from './auth/local.js';
 import { isLargeBodyRoute } from './api.js';
-import { runningServer, writeLock } from './lockfile.js';
+import { runningServer, waitForMcpWriters, writeLock } from './lockfile.js';
 import { createLocalBackend } from './backend.js';
 import { createFfmpeg } from './ffmpeg.js';
 import { createSpeech } from './speech/index.js';
@@ -184,16 +184,23 @@ export async function createServer(config = loadConfig()) {
 async function main() {
   loadDotEnv();
   process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
-  const ctx = await createServer();
-  const { server, config, store, sessions, users, setupCode, gpu } = ctx;
-  const running = await runningServer(config.dataDir);
+  const early = loadConfig();
+  const running = await runningServer(early.dataDir);
   if (running) {
-    console.error(`Another GreanTeaDawy server (pid ${running.pid}, port ${running.port}) is using ${config.dataDir}. Stop it or use another DATA_DIR.`);
+    console.error(`Another GreanTeaDawy server (pid ${running.pid}, port ${running.port}) is using ${early.dataDir}. Stop it or use another DATA_DIR.`);
     console.error(`(If no server is running, delete ${running.file}.)`);
     process.exit(1);
   }
+  // claim the data before loading it, then let a stdio MCP call that is editing the files finish (lockfile.js)
+  fs.mkdirSync(early.dataDir, { recursive: true });
+  writeLock(early.dataDir, early.port, early.host);
+  if (!(await waitForMcpWriters(early.dataDir))) {
+    console.error(`A stdio MCP server is still editing ${early.dataDir} (mcp.lock). Try again when it is done.`);
+    process.exit(1);
+  }
+  const ctx = await createServer(early);
+  const { server, config, store, sessions, users, setupCode, gpu } = ctx;
   server.listen(config.port, config.host, () => {
-    writeLock(config.dataDir, config.port, config.host);
     const url = config.publicUrl || `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`;
     console.log(`\n  GreanTeaDawy  ${url}`);
     console.log(`  MCP (Streamable HTTP): ${url}/mcp  (${users.settings.mcpWithoutToken ? 'token optional' : 'API token required'})`);
@@ -214,16 +221,28 @@ async function main() {
     }
     console.log('');
   });
+  let stopping = false;
   const shutdown = async () => {
-    await store.flush().catch(() => {});
-    await sessions.flush().catch(() => {});
-    process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    // stop taking edits first: an op acked after the flush would only live in memory (saves are debounced)
+    server.close();
+    ctx.hub.wss?.close();
+    for (const ws of ctx.hub.wss?.clients ?? []) ws.terminate();
+    let ok = true;
+    for (const [name, s] of [['projects', store], ['sessions', sessions]]) {
+      // an op already received when the sockets closed can still land during a flush: flush until nothing is pending
+      try {
+        for (let i = 0; i < 5 && (i === 0 || s.timers?.size); i++) await s.flush();
+      } catch (e) { ok = false; console.error(`[shutdown] saving ${name} failed:`, e); }
+    }
+    process.exit(ok ? 0 : 1);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   main().catch((e) => {
     console.error(e);
     process.exit(1);

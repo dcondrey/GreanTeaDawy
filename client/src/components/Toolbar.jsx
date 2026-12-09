@@ -86,6 +86,10 @@ export function Toolbar() {
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
   const midiStatus = useStore((s) => s.midiStatus);
+  // menus are built from this render's closure: anything they read must be subscribed or they go stale until an unrelated update
+  const followClaude = useStore((s) => s.followClaude);
+  const exportFormats = useStore((s) => s.exportFormats);
+  const user = useStore((s) => s.auth.user);
   const st = useStore.getState();
 
   const fileMenu = (e) => st.showContextMenu(e, [
@@ -115,7 +119,7 @@ export function Toolbar() {
       { label: '16-bit (dithered, for sharing)', onClick: () => exportWav('song', { bitDepth: 16 }) },
       { label: '24-bit (for mastering)', onClick: () => exportWav('song', { bitDepth: 24 }) }
     ] },
-    { label: 'Export song as…', submenu: exportFormatItems(st.exportFormats) },
+    { label: 'Export song as…', submenu: exportFormatItems(exportFormats) },
     { label: 'Export pattern loop as WAV', onClick: () => exportWav('pattern') },
     { label: 'Export stems (each channel, to Exports)', onClick: exportStemsFromUi },
     { label: 'Export spatial mix (3D)…', submenu: SPATIAL_EXPORT_IDS.map((k) => ({ label: SPATIAL_EXPORTS[k].label, onClick: () => exportSpatialFromUi(k) })) },
@@ -129,13 +133,12 @@ export function Toolbar() {
     '-',
     { label: 'Settings…', onClick: () => st.openWindow('settings') },
     { label: 'Connect Claude (API token & MCP)…', onClick: () => { useStore.setState({ settingsTab: 'api' }); st.openWindow('settings'); } },
-    { label: 'Follow Claude (auto-open its projects)', checked: st.followClaude, onClick: () => st.setPref('followClaude', !st.followClaude) },
+    { label: 'Follow Claude (auto-open its projects)', checked: followClaude, onClick: () => st.setPref('followClaude', !followClaude) },
     { label: 'Reset window layout', onClick: st.resetLayout },
     { label: 'Keyboard shortcuts & help', onClick: () => st.openWindow('help') },
     { label: `About ${APP_NAME}…`, onClick: () => st.showAbout() }
   ]);
 
-  const user = useStore.getState().auth.user;
   const initials = (user?.displayName || user?.username || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const userMenu = (e) => st.showContextMenu(e, [
     { header: `${user.displayName} (@${user.username})` },

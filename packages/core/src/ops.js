@@ -1,13 +1,13 @@
 // Every edit to a project - from the browser UI or from Claude via MCP - is an "op".
 // Ops are plain JSON, applied deterministically by applyOps() on both server and client.
 import { produce, isDraft, original } from 'immer';
-import { clamp, num, MIN_BPM, MAX_BPM, MAX_INSERTS, MAX_TRACKS, MAX_EFFECTS_PER_INSERT, MAX_VOLUME, STEP, COLORS, maxPatternLength, fineTick } from './constants.js';
+import { clamp, num, MIN_BPM, MAX_BPM, MAX_INSERTS, MAX_TRACKS, MAX_EFFECTS_PER_INSERT, MAX_CHANNELS, MAX_PATTERNS, MAX_CLIPS, MAX_AUTOMATIONS, MAX_NOTES_PER_CHANNEL, MAX_VOLUME, STEP, COLORS, maxPatternLength, fineTick } from './constants.js';
 import { uid } from './ids.js';
 import { INSTRUMENTS, makeInstrument, sanitizeParams } from './instruments.js';
 import { EFFECTS, createEffect } from './effects.js';
 import {
   createChannel, createPattern, createClip, createTrack, createMixerInsert, createAutomation, createMarker,
-  normalizeProject, sanitizeNote, normalizeKey, audioClipFields, AUDIO_CLIP_KEYS, sectionClipFields, SECTION_CLIP_KEYS,
+  normalizeProject, projectLimitError, sanitizeNote, normalizeKey, audioClipFields, AUDIO_CLIP_KEYS, sectionClipFields, SECTION_CLIP_KEYS,
   MAX_NUDGE_MS, MAX_MARKERS, clipTimeRound, AUDIO_TIMEBASES
 } from './model.js';
 import { compTrackIndex, sectionSource } from './comp.js';
@@ -30,7 +30,7 @@ export const OP_TYPES = [
 
 const str = (v, max = 64) => String(v ?? '').slice(0, max);
 /** Per channel per pattern: generous for real music (a 64-bar 1/64 roll is 4096 notes), bounded for the server. */
-export const MAX_NOTES_PER_CHANNEL = 8192;
+export { MAX_NOTES_PER_CHANNEL };
 
 const withId = (obj, prefix) => (obj && typeof obj === 'object' && !obj.id ? { ...obj, id: uid(prefix) } : obj);
 const notesWithIds = (notes) => (Array.isArray(notes) ? notes.map((n) => withId(n, 'n')) : notes);
@@ -47,7 +47,12 @@ export function prepareOps(ops) {
     switch (op.type) {
       case 'project/replace':
         // normalising here fixes every id the replacement lacks, so replicas don't each invent their own
-        return op.project && typeof op.project === 'object' ? { ...op, project: normalizeProject(op.project) } : op;
+        if (op.project && typeof op.project === 'object') {
+          const tooBig = projectLimitError(op.project);
+          if (tooBig) throw new Error(tooBig);
+          return { ...op, project: normalizeProject(op.project) };
+        }
+        return op;
       case 'channel/add':
         return { ...op, channel: withId(op.channel || {}, 'ch') };
       case 'pattern/add': {
@@ -285,6 +290,7 @@ export function applyOp(d, op) {
     }
     case 'channel/add': {
       if (op.channel?.id && d.channels.some((x) => x.id === op.channel.id)) return; // idempotent (re-sent op)
+      req(d.channels.length < MAX_CHANNELS, `Max ${MAX_CHANNELS} channels`);
       const auto = op.channel?.mixerTrack === 'auto';
       const c = createChannel({ ...(op.channel || {}), mixerTrack: auto ? 0 : op.channel?.mixerTrack });
       if (auto) {
@@ -333,6 +339,7 @@ export function applyOp(d, op) {
     }
     case 'pattern/add': {
       if (op.pattern?.id && d.patterns.some((x) => x.id === op.pattern.id)) return; // idempotent
+      req(d.patterns.length < MAX_PATTERNS, `Max ${MAX_PATTERNS} patterns`);
       const p = createPattern(op.pattern || {});
       p.length = Math.min(p.length, maxPatternLength(d));
       const notes = {};
@@ -443,6 +450,7 @@ export function applyOp(d, op) {
         }
         req(clip.track < d.playlist.tracks.length, `Track ${clip.track + 1} is out of range (max ${MAX_TRACKS} tracks)`);
         validatePlacement(d, clip);
+        req(d.playlist.clips.length < MAX_CLIPS, `Max ${MAX_CLIPS} clips in the playlist`);
         d.playlist.clips.push(clip);
       }
       return;
@@ -525,6 +533,7 @@ export function applyOp(d, op) {
     }
     case 'automation/add': {
       if (op.automation?.id && d.automations.some((x) => x.id === op.automation.id)) return; // idempotent
+      req(d.automations.length < MAX_AUTOMATIONS, `Max ${MAX_AUTOMATIONS} automation clips`);
       const a = createAutomation(op.automation || {});
       a.target = sanitizeTarget(d, a.target);
       d.automations.push(a);
