@@ -195,7 +195,7 @@ async function main() {
   fs.mkdirSync(early.dataDir, { recursive: true });
   writeLock(early.dataDir, early.port, early.host);
   if (!(await waitForMcpWriters(early.dataDir))) {
-    console.error(`A stdio MCP server is still editing ${early.dataDir} (mcp.lock). Try again when it is done.`);
+    console.error(`A stdio MCP server is still editing ${early.dataDir} (mcp-lock). Try again when it is done.`);
     process.exit(1);
   }
   const ctx = await createServer(early);

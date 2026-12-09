@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { acquireMcpLock, serverClaim, waitForMcpWriters } from '../src/lockfile.js';
+import { acquireMcpLock, clearDeadHolders, serverClaim, waitForMcpWriters } from '../src/lockfile.js';
 import { createAutoBackend } from '../src/mcp/stdio.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gtd-mcplock-'));
@@ -21,12 +21,39 @@ test('a starting web server waits for a stdio call that holds the mcp lock', asy
   assert.equal(await waitForMcpWriters(dir, { timeoutMs: 0 }), true);
 });
 
+// above any pid macOS (99998) or Linux (2^22) hands out
+const DEAD_PID = 2 ** 22 + 12345;
+
+function staleLock(dir) {
+  const lock = path.join(dir, 'mcp-lock');
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, `${DEAD_PID}.0123456789ab`), '');
+  return lock;
+}
+
 test('a lock left by a dead process is taken over', async () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'mcp.lock'), JSON.stringify({ pid: 2 ** 22 + 12345 }));
+  const lock = staleLock(dir);
   const release = await acquireMcpLock(dir, { timeoutMs: 1000 });
+  assert.deepEqual(fs.readdirSync(lock).map((e) => e.split('.')[0]), [String(process.pid)]);
   release();
-  assert.equal(fs.existsSync(path.join(dir, 'mcp.lock')), false);
+  assert.equal(fs.existsSync(lock), false);
+  fs.mkdirSync(lock); // an empty one: its holder stopped between the two steps of releasing it
+  (await acquireMcpLock(dir, { timeoutMs: 1000 }))();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test('cleaning up after a dead holder never removes the lock another process has just taken', async () => {
+  const dir = tmp();
+  const lock = staleLock(dir);
+  const seen = fs.readdirSync(lock); // a second process finds the dead holder's lock,
+  const release = await acquireMcpLock(dir, { timeoutMs: 1000 }); // this one takes it over first,
+  clearDeadHolders(lock, seen); // then the second one cleans up what it found
+  assert.equal(await waitForMcpWriters(dir, { timeoutMs: 100 }), false, 'still held');
+  await assert.rejects(acquireMcpLock(dir, { timeoutMs: 100 }), /held by another process/);
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('.mcp-lock-')), [], 'no staging directory left behind');
+  release();
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test('a stdio call does not touch the files once a web server claims them, even before it listens', async () => {
@@ -40,18 +67,18 @@ test('a stdio call does not touch the files once a web server claims them, even 
     { dataDir: dir, reachable: async () => up, waitMs: 50 });
   await assert.rejects(backend.listProjects(), /starting/);
   assert.equal(loaded, 0, 'the local files were not loaded');
-  assert.equal(fs.existsSync(path.join(dir, 'mcp.lock')), false, 'lock released');
+  assert.equal(fs.existsSync(path.join(dir, 'mcp-lock')), false, 'lock released');
 });
 
 test('without a server claim the call runs locally under the lock', async () => {
   const dir = tmp();
   let held = null;
   const backend = createAutoBackend('http://127.0.0.1:1', '', async () => ({
-    listProjects: async () => { held = fs.existsSync(path.join(dir, 'mcp.lock')); return ['p']; },
+    listProjects: async () => { held = fs.existsSync(path.join(dir, 'mcp-lock')); return ['p']; },
   }), { dataDir: dir, reachable: async () => false });
   assert.deepEqual(await backend.listProjects(), ['p']);
   assert.equal(held, true);
-  assert.equal(fs.existsSync(path.join(dir, 'mcp.lock')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'mcp-lock')), false);
 });
 
 test('a connection reset mid-request is not retried (the server may have applied it); a refused one falls back', async (t) => {
@@ -135,5 +162,5 @@ test('two processes hand the mcp lock over without ever holding it together', as
     assert.equal(sp, ep, `held by two processes at once near line ${i + 1}`);
   }
   assert.equal(new Set(lines.map((l) => l.split(' ')[1])).size, 2, 'both processes got the lock');
-  assert.equal(fs.existsSync(path.join(dir, 'mcp.lock')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'mcp-lock')), false);
 });

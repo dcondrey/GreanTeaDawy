@@ -24,7 +24,7 @@
   index, and `samples/index.json` is written compactly.
 - The stdio MCP server, editing files directly while the web server is down, reloads them after the web server has
   run instead of writing its older copy of the sample library over the server's changes.
-- A web server starting while the stdio MCP server edits the files waits for that edit before loading data (`mcp.lock`), and stdio calls go to a starting server instead of the files. Saving a version can no longer race a project delete and leave an orphaned versions folder. The stdio MCP server no longer repeats a request the web server may already have applied (only a refused connection falls back), and reloads the files for every direct edit, so two stdio servers can't overwrite each other's samples. A web server shutting down stops taking edits before its final save and reports a failed save.
+- A web server starting while the stdio MCP server edits the files waits for that edit before loading data (`mcp-lock`; two stdio servers can't both take it, even when both clean up after a crashed one at the same moment), and stdio calls go to a starting server instead of the files. Saving a version can no longer race a project delete and leave an orphaned versions folder. The stdio MCP server no longer repeats a request the web server may already have applied (only a refused connection falls back), and reloads the files for every direct edit, so two stdio servers can't overwrite each other's samples. A web server shutting down stops taking edits before its final save and reports a failed save.
 
 ### Editing recordings
 

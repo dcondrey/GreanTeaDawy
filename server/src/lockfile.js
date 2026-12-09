@@ -1,4 +1,5 @@
 // <DATA_DIR>/server.lock marks a running server (pid + port), so maintenance commands don't edit data under it.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -51,50 +52,81 @@ export function writeLock(dataDir, port, host) {
   return remove;
 }
 
-// <DATA_DIR>/mcp.lock is held by the stdio MCP server for each tool call it runs on the files directly (no web
+// <DATA_DIR>/mcp-lock is held by the stdio MCP server for each tool call it runs on the files directly (no web
 // server). Both sides create their own lock first and then look for the other's, so at least one of them sees the
 // other: the stdio server backs off to the web server, a starting web server waits before loading any data.
-const mcpLockPath = (dataDir) => path.join(dataDir, 'mcp.lock');
+//
+// The lock is a directory holding one entry named after its holder (`<pid>.<nonce>`). It is staged under another name
+// and renamed into place, so it never exists empty while held; it is only taken apart by deleting a dead holder's own
+// entry and then removing the directory if it is empty (rmdir refuses otherwise). Neither step can remove a lock that
+// another process has just taken, even when two processes clean up after the same dead holder at once. (Deleting a
+// lock *file* can: by then the file may be the new holder's.)
+const mcpLockPath = (dataDir) => path.join(dataDir, 'mcp-lock');
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+// what renaming onto the lock directory reports while it has an entry (Windows won't replace even an empty one)
+const LOCK_TAKEN = new Set(process.platform === 'win32' ? ['EEXIST', 'ENOTEMPTY', 'EPERM'] : ['EEXIST', 'ENOTEMPTY']);
 
-/** Pid of a live holder of the mcp lock, or null. A lock that can't be parsed is only stale once it is a few seconds
- *  old (its holder may be writing it right now). */
-function mcpHolder(file) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  let pid;
-  try { pid = JSON.parse(text).pid; } catch { /* half-written */ }
-  if (Number.isInteger(pid)) return alive(pid) ? pid : null;
-  try { return Date.now() - fs.statSync(file).mtimeMs < 5000 ? -1 : null; } catch { return null; }
+function holderAlive(entry) {
+  const pid = Number(/^(\d+)\./.exec(entry)?.[1]);
+  return pid > 0 && alive(pid);
 }
 
-/** Take the mcp lock (waiting for another stdio process that holds it); returns the release function. */
+/** Entries of the lock directory ([] when there is none). */
+function lockEntries(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  }
+}
+
+/** Delete the entries of dead holders among `entries` (as read before), then the lock directory if it is empty. */
+export function clearDeadHolders(dir, entries) {
+  for (const e of entries) if (!holderAlive(e)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
+  try {
+    fs.rmdirSync(dir);
+  } catch (e) {
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(e.code)) throw e; // gone already, or a live holder is in it
+  }
+}
+
+/** Take the mcp lock (waiting while another process, or another call of this one, holds it); returns the release function. */
 export async function acquireMcpLock(dataDir, { timeoutMs = 30000 } = {}) {
-  const file = mcpLockPath(dataDir);
+  const dir = mcpLockPath(dataDir);
+  const name = `${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+  const stage = path.join(dataDir, `.mcp-lock-${name}`);
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    // staged for each attempt (not across the wait), so a process killed while it waits leaves nothing behind
+    fs.mkdirSync(stage);
     try {
-      fs.writeFileSync(file, JSON.stringify({ pid: process.pid }), { flag: 'wx' });
+      fs.writeFileSync(path.join(stage, name), '');
+      fs.renameSync(stage, dir);
       break;
     } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      if (mcpHolder(file) === null) { fs.rmSync(file, { force: true }); continue; }
-      if (Date.now() > deadline) throw new Error(`${file} is held by another process; try again`);
-      await delay(50);
+      fs.rmSync(stage, { recursive: true, force: true });
+      if (!LOCK_TAKEN.has(e.code)) throw e;
     }
+    if (Date.now() > deadline) throw new Error(`${dir} is held by another process; try again`);
+    const entries = lockEntries(dir);
+    if (entries.some(holderAlive)) await delay(50);
+    else clearDeadHolders(dir, entries); // what a dead holder left (or an empty directory): then try again at once
   }
+  const entry = path.join(dir, name);
   return () => {
+    fs.rmSync(entry, { force: true });
     try {
-      if (JSON.parse(fs.readFileSync(file, 'utf8')).pid === process.pid) fs.rmSync(file, { force: true });
-    } catch { /* already gone */ }
+      fs.rmdirSync(dir);
+    } catch { /* gone already, or the next holder has moved in */ }
   };
 }
 
 /** Wait until no stdio MCP process is editing the files; false on timeout. */
 export async function waitForMcpWriters(dataDir, { timeoutMs = 60000 } = {}) {
-  const file = mcpLockPath(dataDir);
+  const dir = mcpLockPath(dataDir);
   const deadline = Date.now() + timeoutMs;
-  while (mcpHolder(file) !== null) {
+  while (lockEntries(dir).some(holderAlive)) {
     if (Date.now() > deadline) return false;
     await delay(50);
   }
