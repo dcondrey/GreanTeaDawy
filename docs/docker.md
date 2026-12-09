@@ -37,6 +37,7 @@ optional):
 | `SETUP_CODE` | random (in the log) | fix the first-run setup code instead |
 | `SESSION_TTL_DAYS` | `30` | sign-in lifetime |
 | `MAX_UPLOAD_MB` | `50` | sample upload limit |
+| `MAX_EXPORTS_MB` | `20480` | per-user exports limit; `0` = no limit |
 | `MCP_TOKEN` | — | legacy shared MCP token (prefer personal tokens) |
 | `FFMPEG_PATH` | ffmpeg in the image | `off` disables conversions |
 | `FFMPEG_TIMEOUT_SEC` / `FFMPEG_MAX_JOBS` | `300` / `2` | conversion time limit / parallel conversions |

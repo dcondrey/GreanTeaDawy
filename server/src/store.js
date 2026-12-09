@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { applyOps, prepareOps, normalizeProject, createProjectFromTemplate, describeOps, uid } from '@greanteadawy/core';
+import { applyOps, prepareOps, normalizeProject, projectLimitError, createProjectFromTemplate, describeOps, uid } from '@greanteadawy/core';
 import { httpError } from './errors.js';
 import { writeFileAtomic, writeFileDurable } from './fsutil.js';
 
@@ -30,6 +30,7 @@ export class ProjectStore extends EventEmitter {
     this.timers = new Map();
     this.locks = new Map(); // projectId -> promise chain (serializes edits + writes)
     this.writes = new Map(); // projectId -> promise chain of file writes (each writes the newest copy, in order)
+    this.failed = new Set(); // projects whose last debounced save failed: flush() retries them
     this.undo = new Map(); // projectId -> [{ project, revAfter, description, time }]
     // tombstones: deleted ids must never be resurrected by a late read or write (ids are never reused, so this grows
     // by one short string per deleted project)
@@ -94,6 +95,8 @@ export class ProjectStore extends EventEmitter {
     if (!ownerId) throw new Error('create() needs an ownerId');
     let p;
     if (project) {
+      const tooBig = projectLimitError(project);
+      if (tooBig) throw httpError(413, tooBig);
       p = normalizeProject({ ...project, id: uid('prj'), rev: 0 });
     } else {
       try {
@@ -137,6 +140,7 @@ export class ProjectStore extends EventEmitter {
       clearTimeout(this.timers.get(id));
       this.timers.delete(id);
       this.undo.delete(id);
+      this.failed.delete(id);
       await this.writes.get(id); // a write already renaming must land before the file is removed
       await fs.rm(this.file(id), { force: true });
       await fs.rm(path.join(this.versionsDir, id), { recursive: true, force: true });
@@ -244,7 +248,12 @@ export class ProjectStore extends EventEmitter {
     return path.join(this.versionsDir, id);
   }
 
-  async saveVersion(id, ownerId, name, { source = 'api' } = {}) {
+  /** Under the project's lock, so a delete can't run between the owner check and the write (orphaned versions). */
+  saveVersion(id, ownerId, name, opts) {
+    return this.withLock(id, () => this.saveVersionNow(id, ownerId, name, opts));
+  }
+
+  async saveVersionNow(id, ownerId, name, { source = 'api' } = {}) {
     const p = await this.getOwned(id, ownerId);
     const dir = this.versionDir(id);
     await fs.mkdir(dir, { recursive: true });
@@ -296,7 +305,10 @@ export class ProjectStore extends EventEmitter {
     clearTimeout(this.timers.get(id));
     this.timers.set(id, setTimeout(() => {
       this.timers.delete(id);
-      this.writeNow(id).catch((e) => console.error('[store] save failed', e));
+      this.writeNow(id).catch((e) => {
+        this.failed.add(id);
+        console.error('[store] save failed', e);
+      });
     }, this.saveDelay));
   }
 
@@ -311,6 +323,7 @@ export class ProjectStore extends EventEmitter {
       const p = this.cache.get(id); // read when this write starts, so it carries every edit made before it
       if (!p || this.deleted.has(id)) return;
       await writeFileDurable(file, JSON.stringify(p), { abort: () => this.deleted.has(id) });
+      this.failed.delete(id);
     });
     const tail = run.catch(() => {});
     this.writes.set(id, tail);
@@ -320,7 +333,7 @@ export class ProjectStore extends EventEmitter {
 
   /** Write every pending save now and wait for writes already in progress (shutdown). */
   async flush() {
-    const ids = [...this.timers.keys()];
+    const ids = [...new Set([...this.timers.keys(), ...this.failed])];
     for (const id of ids) {
       clearTimeout(this.timers.get(id));
       this.timers.delete(id);

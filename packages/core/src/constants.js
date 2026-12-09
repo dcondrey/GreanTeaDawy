@@ -19,6 +19,12 @@ export const DEFAULT_INSERT_COUNT = 16;
 export const MAX_INSERTS = 64;
 export const MAX_TRACKS = 200;
 export const MAX_EFFECTS_PER_INSERT = 10;
+// project size limits: edits can't grow past them and imports/replacements beyond them are refused (never truncated)
+export const MAX_CHANNELS = 500;
+export const MAX_PATTERNS = 999;
+export const MAX_CLIPS = 50000;
+export const MAX_AUTOMATIONS = 1000;
+export const MAX_NOTES_PER_CHANNEL = 8192;
 
 export const MAX_VOLUME = 1.25;
 

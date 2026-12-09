@@ -16,8 +16,9 @@ import { analyzeSampleSpeakers, separateSampleVocals } from './speakerSplit.js';
 import { convertSampleVoice } from './voiceConvert.js';
 import { importAdm } from './admImport.js';
 
+/** A file-name stem that EXPORT_NAME accepts: no leading dot (EXPORT_NAME hides dotfiles such as the `.upload-*.part` temp files). */
 export function safeFileName(s) {
-  return String(s).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'project';
+  return String(s).replace(/[^\w.-]+/g, '_').replace(/^[_.]+|_+$/g, '').slice(0, 60) || 'project';
 }
 
 export function exportsDir(dataDir, userId) {

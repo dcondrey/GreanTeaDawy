@@ -1,6 +1,7 @@
 import {
   PPQ, STEP, DEFAULT_BPM, DEFAULT_TRACK_COUNT, DEFAULT_INSERT_COUNT, COLORS, MIN_BPM, MAX_BPM,
-  ticksPerBar, clamp, num, MAX_TRACKS, MAX_PATTERN_BARS, fineTick
+  ticksPerBar, clamp, num, MAX_TRACKS, MAX_PATTERN_BARS, fineTick,
+  MAX_CHANNELS, MAX_PATTERNS, MAX_CLIPS, MAX_AUTOMATIONS, MAX_NOTES_PER_CHANNEL
 } from './constants.js';
 import { SCALES } from './music.js';
 import { uid } from './ids.js';
@@ -152,7 +153,10 @@ export function createMarker(opts = {}) {
 
 export function createAutomation(opts = {}) {
   const length = Math.max(STEP, Math.round(num(opts.length, PPQ * 16)));
-  const points = (opts.points?.length ? opts.points : [{ t: 0, v: 0.5 }, { t: length, v: 0.5 }])
+  // a point list from a hand-edited/corrupt file may hold non-objects (or not be a list): drop them rather than throw,
+  // so one bad automation can't make the whole project unloadable (normalizeProject has no try/catch around this)
+  const given = Array.isArray(opts.points) ? opts.points.filter((p) => p && typeof p === 'object') : [];
+  const points = (given.length ? given : [{ t: 0, v: 0.5 }, { t: length, v: 0.5 }])
     .map((p) => ({ t: clamp(Math.round(num(p.t, 0)), 0, length), v: num(p.v, 0.5, 0, 1) }))
     .sort((a, b) => a.t - b.t);
   return {
@@ -212,11 +216,43 @@ export function createDefaultProject(opts = {}) {
   return p;
 }
 
+/** An id as stored in a project: a non-empty string. Finite numbers are stringified (pattern notes are keyed by channel id,
+ * so a numeric id would orphan them); anything else gets undefined so the creator makes a fresh id. */
+function cleanId(v) {
+  if (typeof v === 'string') return v || undefined;
+  return typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined;
+}
+
+/**
+ * Why a project (as imported or sent to replace another) is too big to accept, or null. Checked on the raw input,
+ * before normalizing: a project over the limits is refused with this message rather than silently truncated.
+ */
+export function projectLimitError(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const count = (v) => (Array.isArray(v) ? v.length : 0);
+  if (count(raw.channels) > MAX_CHANNELS) return `The project has ${count(raw.channels)} channels (max ${MAX_CHANNELS})`;
+  if (count(raw.patterns) > MAX_PATTERNS) return `The project has ${count(raw.patterns)} patterns (max ${MAX_PATTERNS})`;
+  if (count(raw.playlist?.clips) > MAX_CLIPS) return `The project has ${count(raw.playlist.clips)} clips (max ${MAX_CLIPS})`;
+  if (count(raw.automations) > MAX_AUTOMATIONS) return `The project has ${count(raw.automations)} automation clips (max ${MAX_AUTOMATIONS})`;
+  for (const pat of Array.isArray(raw.patterns) ? raw.patterns : []) {
+    for (const list of Object.values(pat && typeof pat.notes === 'object' ? pat.notes || {} : {})) {
+      if (count(list) > MAX_NOTES_PER_CHANNEL) return `A pattern has ${count(list)} notes on one channel (max ${MAX_NOTES_PER_CHANNEL})`;
+    }
+  }
+  return null;
+}
+
+// every top-level field a project has (ownerId is set by the server's store)
+const PROJECT_KEYS = ['format', 'version', 'id', 'name', 'bpm', 'audioTimebase', 'timeSig', 'swing', 'key', 'scale', 'channels',
+  'patterns', 'playlist', 'markers', 'automations', 'mixer', 'spatial', 'createdAt', 'updatedAt', 'rev', 'ownerId'];
+
 /** Fill in defaults / repair a project loaded from disk, an import or an undo snapshot. */
 export function normalizeProject(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('Project must be an object');
   const base = createEmptyProject({ id: typeof raw.id === 'string' ? raw.id : undefined, name: typeof raw.name === 'string' ? raw.name : undefined, bpm: raw.bpm, inserts: 0, tracks: 0 });
-  const p = { ...base, ...raw };
+  // only the project's own fields: unknown top-level keys from an import or a hand-edited file are dropped
+  const p = { ...base };
+  for (const k of PROJECT_KEYS) if (Object.hasOwn(raw, k)) p[k] = raw[k];
   p.format = PROJECT_FORMAT;
   p.version = PROJECT_VERSION;
   p.id = base.id;
@@ -262,9 +298,9 @@ export function normalizeProject(raw) {
     let ch;
     try {
       // createChannel validates/clamps every field and fills instrument params from defaults + preset
-      ch = createChannel({ ...c, id: c.id, kind: c.instrument?.kind, instrument: c.instrument });
+      ch = createChannel({ ...c, id: cleanId(c.id), kind: c.instrument?.kind, instrument: c.instrument });
     } catch {
-      ch = createChannel({ name: c?.name, id: c?.id });
+      ch = createChannel({ name: c?.name, id: cleanId(c?.id) });
     }
     if (ch.mixerTrack >= p.mixer.length) ch.mixerTrack = 0;
     if (seenChannels.has(ch.id)) ch.id = uid('ch'); // duplicate ids would make edits ambiguous
@@ -300,10 +336,10 @@ export function normalizeProject(raw) {
       })
       : Array.from({ length: DEFAULT_TRACK_COUNT }, (_, i) => createTrack(i)),
     clips: (Array.isArray(raw.playlist?.clips) ? raw.playlist.clips : []).filter(obj).flatMap((c) => {
-      try { return [createClip(c)]; } catch { return []; }
+      try { return [createClip({ ...c, id: cleanId(c.id) })]; } catch { return []; }
     })
   };
-  p.automations = (Array.isArray(raw.automations) ? raw.automations : []).filter(obj).map((a) => createAutomation(a))
+  p.automations = (Array.isArray(raw.automations) ? raw.automations : []).filter(obj).map((a) => createAutomation({ ...a, id: cleanId(a.id) }))
     .filter((a) => validAutomationTarget(p, a.target));
   p.markers = (Array.isArray(raw.markers) ? raw.markers : []).filter(obj).slice(0, MAX_MARKERS).map((m) => createMarker({
     id: typeof m.id === 'string' ? m.id : undefined, tick: m.tick, name: typeof m.name === 'string' ? m.name : undefined

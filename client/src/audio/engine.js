@@ -15,7 +15,6 @@ import { Transport } from './transport.js';
 import { SampleMethods, sampleFileUrl, sampleRev, noteSampleRevs } from './samples.js';
 import { MixerMethods } from './mixerSync.js';
 
-
 // track pan envelopes: constant power with the centre at unity (Logic's "-3 dB compensated" law), θ: 0 left … π/2 right
 const panTheta = (v) => ((envelopePan(v) + 1) * Math.PI) / 4;
 const panGainL = (v) => Math.SQRT2 * Math.cos(panTheta(v));
@@ -118,12 +117,6 @@ export class AudioEngine {
     for (const ins of this.inserts) for (const fx of ins.fx) fx.node.onTempo?.();
   }
 
-
-
-
-
-
-
   /**
    * A track whose volume envelope is gone goes back to 0 dB, and its panner comes and goes with its pan envelope;
    * strips of tracks that are gone are dropped. (Tracks that keep their envelopes are set by the transport on play.)
@@ -192,12 +185,6 @@ export class AudioEngine {
     this.automated.delete(`track:${track?.id}:pan`);
     s.gain.connect(this.clipBus());
   }
-
-  // ------------------------------------------------------------------ samples
-
-
-
-
 
   // ------------------------------------------------------------------ notes
 
@@ -298,8 +285,10 @@ export class AudioEngine {
   /** Audition a sample from the browser (one at a time; a new preview or Stop cuts the previous one). */
   previewSample(id) {
     this.stopPreview();
+    // a load that resolves after a newer preview (or Stop) was asked for must not start: stopPreview() bumps the token
+    const seq = this.previewSeq;
     this.loadSample(id).then((buf) => {
-      this.stopPreview();
+      if (seq !== this.previewSeq) return;
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       const v = new Voice(this.ctx, this.inserts[0]?.input || this.out, this.ctx.currentTime);
@@ -315,6 +304,7 @@ export class AudioEngine {
   }
 
   stopPreview() {
+    this.previewSeq = (this.previewSeq || 0) + 1;
     if (this.previewVoice && !this.previewVoice.done) this.previewVoice.kill(this.ctx.currentTime);
     this.previewVoice = null;
   }
@@ -372,10 +362,6 @@ export class AudioEngine {
     return this.clipBusNode;
   }
 
-  /**
-   * Play (part of) an audio clip from `time`: `intoTicks` into the clip, stopping at `maxTicks` (loop end).
-   * Applies the clip's gain, shaped fades (plus a few ms anti-click ramp at every edge) and playback rate (repitch).
-   */
   /** Play a stretch of an audio clip (core `audioWindows`) from song tick `from`, stopping at song tick `end`. */
   playWindow(w, time, from, end) {
     const span = windowSpan(w, from, end);
@@ -389,7 +375,8 @@ export class AudioEngine {
   /**
    * Play an audio clip's ticks [intoTicks, maxTicks) from `time` through its track's strip, or, `via` a master track
    * section ({ section, at: the section-local tick at intoTicks }), through the master track with the section's own
-   * gain and fades on top.
+   * gain and fades on top. Applies the clip's gain, shaped fades (plus a few ms anti-click ramp at every edge) and
+   * playback rate (repitch).
    */
   playAudioClip(clip, time, intoTicks = 0, maxTicks = Infinity, via = null, cold = false, cut = false) {
     const buf = this.samples.get(clip.refId);
@@ -612,8 +599,6 @@ export class AudioEngine {
     for (const ins of this.inserts) for (const f of ins.fx) if (f.type === 'pump' && f.enabled) fn(f.node);
   }
 }
-
-// ====================================================================== Transport
 
 export { Transport };
 

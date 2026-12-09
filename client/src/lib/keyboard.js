@@ -34,6 +34,9 @@ export function installKeyboard() {
 
     switch (e.code) {
       case 'Space':
+        // a control reached with the keyboard gets its own Space (press/toggle); after a mouse click the focus
+        // isn't :focus-visible, so Space stays play/stop instead of clicking that button again
+        if (e.target.closest?.('button, [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"]')?.matches(':focus-visible')) return;
         e.preventDefault();
         st.unlockAudio();
         st.togglePlay();
