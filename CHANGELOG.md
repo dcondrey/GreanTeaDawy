@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — native-speed DSP (Rust/WebAssembly)
 
 ### Native-speed DSP
 
