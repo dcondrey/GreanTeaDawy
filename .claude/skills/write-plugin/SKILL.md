@@ -10,7 +10,8 @@ The authoring guide is `docs/plugins.md`; the examples in `plugins/examples/` ar
 1. **Pick the type** and copy the closest example folder:
    - DSP instrument → `chiptune` (`gtd.registerInstrument({ createVoice })`)
    - sampled instrument → `kalimba` (no code: `samples` zones + `samples` permission)
-   - effect → `tape-wobble` (`gtd.registerEffect({ create })`)
+   - effect → `tape-wobble` (`gtd.registerEffect({ create })`); DSP in Rust/WebAssembly → `rust-drive` (`"wasm"` in
+     plugin.json, `gtd.wasm.instantiate()` in `create`; docs/plugins.md "DSP in Rust")
    - generator → `euclid`, or `counter-melody` when it needs the pattern's notes (`project-read`)
 2. **plugin.json**: a unique `id` (`vendor.name`), semver `version`, the minimum permissions, params with musically
    safe ranges at both ends, presets (the first is the default and should equal the param defaults), `color`.

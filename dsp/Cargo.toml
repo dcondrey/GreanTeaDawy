@@ -1,0 +1,16 @@
+[package]
+name = "greanteadawy-dsp"
+version = "0.7.1"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "GreanTeaDawy's heavy offline DSP kernels, compiled to WebAssembly and embedded in @greanteadawy/core"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

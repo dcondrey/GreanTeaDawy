@@ -11,42 +11,12 @@
 //   timeStretch  WSOLA: length changes, pitch doesn't (for pitch shifting chords/drums: resample + stretch)
 import { SCALES, parsePitchClass } from './music.js';
 import { resampleChannels } from './resample.js';
+import { yinFrames, psolaKernel, timeStretchKernel, runningMedianKernel, mixMonoKernel, spliceKernel } from './dsp/index.js';
 
 export const hzToMidi = (hz) => 69 + 12 * Math.log2(hz / 440);
 export const midiToHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
-const mixMono = (channels) => {
-  if (channels.length === 1) return channels[0];
-  const m = new Float32Array(channels[0].length);
-  for (const c of channels) for (let i = 0; i < m.length; i++) m[i] += c[i] / channels.length;
-  return m;
-};
-
-/** Low-pass (windowed sinc) and keep every D-th sample. */
-function decimate(x, D) {
-  const taps = 8 * D + 1;
-  const mid = (taps - 1) / 2;
-  const cut = 0.45 / D;
-  const h = new Float32Array(taps);
-  let sum = 0;
-  for (let k = 0; k < taps; k++) {
-    const t = k - mid;
-    h[k] = (t === 0 ? 2 * cut : Math.sin(2 * Math.PI * cut * t) / (Math.PI * t)) * (0.54 - 0.46 * Math.cos((2 * Math.PI * k) / (taps - 1)));
-    sum += h[k];
-  }
-  const n = Math.floor(x.length / D);
-  const y = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const c = i * D;
-    let acc = 0;
-    for (let k = 0; k < taps; k++) {
-      const j = c + k - mid;
-      if (j >= 0 && j < x.length) acc += h[k] * x[j];
-    }
-    y[i] = acc / sum;
-  }
-  return y;
-}
+const mixMono = (channels) => (channels.length === 1 ? channels[0] : mixMonoKernel(channels));
 
 /**
  * Pitch per frame (YIN). Returns { hop (seconds between frames), hz (0 = unvoiced/silent), conf (0..1), rms, gate (the
@@ -55,80 +25,9 @@ function decimate(x, D) {
  * treated as silence, default -45).
  */
 export function trackPitch(x, sampleRate, { minHz = 60, maxHz = 1100, hopSec = 0.005, threshold = 0.15, gateDb = -45 } = {}) {
-  const D = Math.max(1, Math.round(sampleRate / 16000));
-  const y = D > 1 ? decimate(x, D) : x;
-  const fs = sampleRate / D;
-  const tauMin = Math.max(2, Math.floor(fs / maxHz));
-  const tauMax = Math.ceil(fs / minHz);
-  const W = Math.max(Math.round(fs * 0.025), tauMax + 1);
-  const hop = Math.max(1, Math.round(fs * hopSec));
-  const frames = Math.max(1, Math.ceil(y.length / hop));
-  const hz = new Float32Array(frames);
-  const conf = new Float32Array(frames);
-  const rms = new Float32Array(frames);
-  const d = new Float32Array(tauMax + 2);
-  const dp = new Float32Array(tauMax + 2);
-  const span = W + tauMax;
-  let lead = 0;
-  let tail = 0;
-  for (let f = 0; f < frames; f++) {
-    // the window around this frame's time, shifted inside the signal at the edges
-    const s = Math.max(0, Math.min(y.length - span, f * hop - (span >> 1)));
-    if (s < 0 || y.length < span) continue;
-    // within half a window of the clip's edges the window can't be centred on the frame: several frames would read
-    // the same window (a fake steady pitch): leave them unvoiced (`edges` counts them; see holdEdges)
-    if (Math.abs(s + (span >> 1) - f * hop) > hop) {
-      if (2 * f < frames) lead = f + 1;
-      else if (!tail) tail = frames - f;
-      continue;
-    }
-    let e = 0;
-    for (let j = 0; j < W; j++) e += y[s + j] * y[s + j];
-    rms[f] = Math.sqrt(e / W);
-    if (rms[f] < 1e-5) continue;
-    for (let tau = 1; tau <= tauMax; tau++) {
-      let acc = 0;
-      for (let j = 0; j < W; j++) { const v = y[s + j] - y[s + j + tau]; acc += v * v; }
-      d[tau] = acc;
-    }
-    // cumulative mean normalised difference
-    dp[0] = 1;
-    let run = 0;
-    for (let tau = 1; tau <= tauMax; tau++) { run += d[tau]; dp[tau] = run > 0 ? (d[tau] * tau) / run : 1; }
-    let tau = -1;
-    for (let t = tauMin; t <= tauMax; t++) {
-      if (dp[t] < threshold) {
-        while (t + 1 <= tauMax && dp[t + 1] < dp[t]) t++;
-        tau = t;
-        break;
-      }
-    }
-    if (tau < 0) {
-      // no clear dip: accept the best one only when it is still fairly periodic
-      let best = tauMin;
-      for (let t = tauMin + 1; t <= tauMax; t++) if (dp[t] < dp[best]) best = t;
-      if (dp[best] < 0.35) tau = best;
-    }
-    if (tau < 0) continue;
-    // parabolic interpolation around the dip for sub-sample (≈ cent) precision
-    let ref = tau;
-    if (tau > 1 && tau < tauMax) {
-      const a = dp[tau - 1];
-      const b = dp[tau];
-      const c = dp[tau + 1];
-      const den = a - 2 * b + c;
-      if (den > 0) ref = tau + (0.5 * (a - c)) / den;
-    }
-    hz[f] = fs / ref;
-    conf[f] = Math.max(0, 1 - dp[tau]);
-  }
-  // silence gate relative to the loudest frame
-  let top = 0;
-  for (let f = 0; f < frames; f++) top = Math.max(top, rms[f]);
-  const gate = top * Math.pow(10, gateDb / 20);
-  for (let f = 0; f < frames; f++) if (rms[f] < gate) { hz[f] = 0; conf[f] = 0; }
-  fixOctaveJumps(hz);
-  return { hop: hop / fs, hz, conf, rms, gate, sampleRate, edges: [lead, tail] };
+  // frames under the gate (relative to the loudest) unvoiced, octave slips folded back: dsp/src/autotune.rs
+  const { hz, conf, rms, hop, lead, tail, gate } = yinFrames(x, sampleRate, { minHz, maxHz, hopSec, threshold, gateDb });
+  return { hop, hz, conf, rms, gate, sampleRate, edges: [lead, tail] };
 }
 
 /**
@@ -144,31 +43,6 @@ export function holdEdges(track) {
   if (hz[lead] > 0) hz.fill(hz[lead], 0, lead);
   if (tail && hz[n - tail - 1] > 0) hz.fill(hz[n - tail - 1], n - tail);
   return { ...track, hz };
-}
-
-/**
- * Octave slips (a typical YIN error) are folded back when the frames on BOTH sides agree on the other octave — judged
- * on the original values, so a real octave leap is never "corrected" frame by frame into the old octave.
- */
-function fixOctaveJumps(hz) {
-  const n = hz.length;
-  const orig = Float32Array.from(hz);
-  const side = (f, from, to) => {
-    const v = [];
-    for (let k = from; k <= to; k++) if (f + k >= 0 && f + k < n && orig[f + k]) v.push(orig[f + k]);
-    return v.length ? v.sort((a, b) => a - b)[v.length >> 1] : 0;
-  };
-  for (let f = 0; f < n; f++) {
-    if (!orig[f]) continue;
-    const before = side(f, -3, -1);
-    const after = side(f, 1, 3);
-    if (!before && !after) { hz[f] = 0; continue; } // a lone blip
-    if (!before || !after) continue;
-    const cb = 1200 * Math.log2(orig[f] / before);
-    const ca = 1200 * Math.log2(orig[f] / after);
-    if (Math.abs(cb - 1200) < 80 && Math.abs(ca - 1200) < 80) hz[f] = orig[f] / 2;
-    else if (Math.abs(cb + 1200) < 80 && Math.abs(ca + 1200) < 80) hz[f] = orig[f] * 2;
-  }
 }
 
 const median = (arr) => {
@@ -385,18 +259,7 @@ function joinEdges(cuts, a, b, midi, med, spread, hop, o) {
 
 /** Running median over `k` frames (odd; NaN frames are skipped, a NaN centre stays NaN). */
 function runningMedian(x, k) {
-  if (k <= 1) return x;
-  const h = k >> 1;
-  const out = new Float32Array(x.length);
-  const buf = [];
-  for (let i = 0; i < x.length; i++) {
-    if (x[i] !== x[i]) { out[i] = NaN; continue; }
-    buf.length = 0;
-    for (let j = i - h; j <= i + h; j++) if (j >= 0 && j < x.length && x[j] === x[j]) buf.push(x[j]);
-    buf.sort((p, q) => p - q);
-    out[i] = buf[buf.length >> 1];
-  }
-  return out;
+  return k <= 1 ? x : runningMedianKernel(x, k);
 }
 
 /** Pass 2 of findNotes: cuts (absolute frames) where the slow pitch steps by more than `thr` across ±h frames. */
@@ -596,81 +459,8 @@ export function psola(channels, sampleRate, track, shifts) {
   let any = false;
   for (let f = 0; f < shifts.length; f++) if (Math.abs(shifts[f]) > 1e-4) { any = true; break; }
   if (!any) return channels.map((c) => c.slice());
-  const mono = mixMono(channels);
-  const hopS = track.hop * sampleRate;
-  const frameAt = (t) => Math.max(0, Math.min(track.hz.length - 1, Math.round(t / hopS)));
-  const U = Math.max(16, Math.round(sampleRate * 0.005));
-  // analysis pitch marks
-  const marks = [];
-  let t = 0;
-  let prevVoiced = false;
-  while (t < len) {
-    const f = frameAt(t);
-    const h = track.hz[f];
-    if (h > 0) {
-      const P = sampleRate / h;
-      const w = Math.max(1, Math.round(P * (prevVoiced ? 0.2 : 0.5)));
-      let best = Math.round(t);
-      let bv = -Infinity;
-      for (let i = Math.max(0, Math.round(t) - w); i <= Math.min(len - 1, Math.round(t) + w); i++) if (mono[i] > bv) { bv = mono[i]; best = i; }
-      if (marks.length && best <= marks[marks.length - 1].pos) best = marks[marks.length - 1].pos + 1;
-      marks.push({ pos: best, P });
-      t = best + P;
-      prevVoiced = true;
-    } else {
-      marks.push({ pos: Math.round(t), P: 0 });
-      t = Math.round(t) + U;
-      prevVoiced = false;
-    }
-  }
-  const out = channels.map(() => new Float32Array(len));
-  const wsum = new Float32Array(len);
-  let mi = 0;
-  let tOut = marks.length ? marks[0].pos : 0;
-  while (tOut < len) {
-    while (mi + 1 < marks.length && Math.abs(marks[mi + 1].pos - tOut) <= Math.abs(marks[mi].pos - tOut)) mi++;
-    const m = marks[mi];
-    const f = frameAt(tOut);
-    const voiced = m.P > 0 && track.hz[f] > 0;
-    const sh = Number.isFinite(shifts[f]) ? shifts[f] : 0;
-    // the period at this mark as the waveform shows it (marks sit on its peaks), which follows a note change more
-    // closely than the 5 ms pitch frames do; the tracked period where the next mark isn't a voiced one
-    const next = marks[mi + 1];
-    const Pm = voiced && next && next.P > 0 && next.pos - m.pos > 0.7 * m.P && next.pos - m.pos < 1.4 * m.P ? next.pos - m.pos : m.P;
-    const step = voiced ? Pm / Math.pow(2, sh / 12) : U;
-    // going up, grains are as wide as the new period (they then sum to ~1 instead of cancelling each other); going
-    // down they keep their two periods and leave gaps — that is what makes the lower pitch — with their level made up
-    const half = voiced ? Math.max(2, Math.round(Math.min(Pm, step))) : U;
-    const gain = voiced ? Math.sqrt(Math.max(1, step / Pm)) : 1;
-    const c0 = Math.round(tOut);
-    for (let k = -half; k <= half; k++) {
-      const i = m.pos + k;
-      const o = c0 + k;
-      if (i < 0 || i >= len || o < 0 || o >= len) continue;
-      const w = 0.5 + 0.5 * Math.cos((Math.PI * k) / half);
-      for (let ch = 0; ch < channels.length; ch++) out[ch][o] += channels[ch][i] * w * gain;
-      wsum[o] += w;
-    }
-    tOut += Math.max(1, step);
-  }
-  // only where grains pile up: dividing the gaps of a downward shift by their small window sum would rebuild the
-  // original waveform (and its pitch)
-  for (let i = 0; i < len; i++) {
-    const w = wsum[i];
-    if (w > 1) for (const o of out) o[i] /= w;
-  }
-  // the level make-up of downward shifts must not clip: peaks may grow, but not past −0.2 dBFS (nor past the input's
-  // own peak when that was already higher)
-  let pin = 0;
-  let pout = 0;
-  for (const c of channels) for (let i = 0; i < len; i++) pin = Math.max(pin, Math.abs(c[i]));
-  for (const o of out) for (let i = 0; i < len; i++) pout = Math.max(pout, Math.abs(o[i]));
-  const ceiling = Math.max(pin, 0.977);
-  if (pout > ceiling) {
-    const g = ceiling / pout;
-    for (const o of out) for (let i = 0; i < len; i++) o[i] *= g;
-  }
-  return out;
+  if (!len) return channels.map((c) => c.slice());
+  return psolaKernel(channels, sampleRate, track.hop, track.hz, shifts);
 }
 
 /**
@@ -680,69 +470,8 @@ export function psola(channels, sampleRate, track, shifts) {
  */
 export function timeStretch(channels, sampleRate, rate) {
   if (!(rate >= 0.25 && rate <= 4)) throw new Error('rate must be between 0.25 and 4');
-  const len = channels[0].length;
-  const N = 2 * Math.round(sampleRate * 0.02);
-  const Hs = N / 2;
-  const tol = Math.round(sampleRate * 0.008);
-  // the similarity search looks at about 11 kHz worth of samples whatever the rate (its cost would grow with rate²)
-  const ds = Math.max(1, Math.round(sampleRate / 11025));
-  const cstep = 2 * ds;
-  const jstep = 4 * ds;
-  const outLen = Math.max(1, Math.round(len / rate));
-  const mono = mixMono(channels);
-  const out = channels.map(() => new Float32Array(outLen + N));
-  const wsum = new Float32Array(outLen + N);
-  const win = new Float32Array(N);
-  for (let k = 0; k < N; k++) win[k] = 0.5 - 0.5 * Math.cos((2 * Math.PI * k) / N);
-  let prev = 0;
-  // k = -1 is a frame centred on the first sample, so the output starts at full level (no fade-in from the window)
-  for (let k = -1; k * Hs < outLen; k++) {
-    const nominal = Math.round(k * Hs * rate);
-    // the first frame copies the input around sample 0 as it is (half of it before the start: skipped)
-    let pos = k < 0 ? -Hs : Math.min(Math.max(0, nominal), Math.max(0, len - N));
-    if (k > -1) {
-      // the natural continuation of the previous frame, and the candidate around the nominal position most like it
-      const nat = prev + Hs;
-      let best = pos;
-      let bc = -Infinity;
-      const corr = (p) => {
-        let acc = 0;
-        for (let j = 0; j < N; j += jstep) acc += mono[nat + j] * mono[p + j];
-        return acc;
-      };
-      for (let dlt = -tol; dlt <= tol; dlt += cstep) {
-        const p = nominal + dlt;
-        if (p < 0 || p + N > len || nat + N > len) continue;
-        const acc = corr(p);
-        if (acc > bc) { bc = acc; best = p; }
-      }
-      // then sample-exact around the best coarse candidate
-      if (cstep > 1 && bc > -Infinity) {
-        const c0 = best;
-        for (let p = c0 - cstep + 1; p < c0 + cstep; p++) {
-          if (p === c0 || p < 0 || p + N > len) continue;
-          const acc = corr(p);
-          if (acc > bc) { bc = acc; best = p; }
-        }
-      }
-      pos = best;
-    }
-    const o0 = k * Hs;
-    for (let j = 0; j < N; j++) {
-      const i = pos + j;
-      const o = o0 + j;
-      if (i >= len) break;
-      if (o < 0 || i < 0) continue;
-      for (let ch = 0; ch < channels.length; ch++) out[ch][o] += channels[ch][i] * win[j];
-      wsum[o] += win[j];
-    }
-    prev = pos;
-  }
-  return out.map((o) => {
-    const r = o.subarray(0, outLen).slice();
-    for (let i = 0; i < outLen; i++) if (wsum[i] > 1e-3) r[i] /= wsum[i];
-    return r;
-  });
+  if (!channels[0].length) return channels.map(() => new Float32Array(1));
+  return timeStretchKernel(channels, sampleRate, rate);
 }
 
 /**
@@ -753,15 +482,11 @@ function splice(channels, at, part, sampleRate, fadeSec = 0.008) {
   const len = channels[0].length;
   const n = part[0].length;
   const fade = Math.max(1, Math.round(fadeSec * sampleRate));
+  const m = Math.max(0, Math.min(n, len - at));
   return channels.map((c, ch) => {
     const o = c.slice();
     const p = part[Math.min(ch, part.length - 1)];
-    for (let i = 0; i < n && at + i < len; i++) {
-      const fi = at > 0 ? Math.min(1, (i + 0.5) / fade) : 1;
-      const fo = at + n < len ? Math.min(1, (n - i - 0.5) / fade) : 1;
-      const w = Math.min(fi, fo);
-      o[at + i] = c[at + i] * (1 - w) + p[i] * w;
-    }
+    o.set(spliceKernel(c.subarray(at, at + m), p.subarray(0, m), n, fade, at > 0, at + n < len), at);
     return o;
   });
 }

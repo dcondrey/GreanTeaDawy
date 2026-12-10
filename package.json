@@ -27,7 +27,9 @@
     "plugin:pack": "node scripts/pack-plugin.mjs",
     "skills:pack": "node scripts/pack-skills.mjs",
     "speech:models": "node scripts/setup-speech-models.mjs",
-    "setup:ffmpeg": "node scripts/setup-ffmpeg.mjs"
+    "setup:ffmpeg": "node scripts/setup-ffmpeg.mjs",
+    "dsp:build": "node scripts/build-dsp.mjs",
+    "dsp:check": "node scripts/build-dsp.mjs --check"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

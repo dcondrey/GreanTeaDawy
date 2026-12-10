@@ -1,11 +1,14 @@
 // Background worker for the slow sample edits (pitch shift, time stretch, speed, pitch tracking and correction), so
 // the wave editor and Claude's edit_sample jobs never freeze the studio. Clips arrive as structured clones (copies)
 // and go back transferred.
-import { applyEdit, analyzeMelody, autotune } from '@greanteadawy/core';
+// Core is imported dynamically: it instantiates its WebAssembly DSP with a top-level await, and a static import would
+// delay attaching onmessage until that finished — a job posted to a fresh worker in the meantime would be lost.
+const core = import('@greanteadawy/core');
 
-self.onmessage = (e) => {
+self.onmessage = async (e) => {
   const { id, kind, clip, args } = e.data;
   try {
+    const { applyEdit, analyzeMelody, autotune } = await core;
     let res;
     if (kind === 'edit') {
       const r = applyEdit(clip, args);

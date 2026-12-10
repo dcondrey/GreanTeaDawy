@@ -365,7 +365,7 @@ export function createApiRouter({ store, samples, users, hub, auth, config, publ
     const entry = await servePlugin(req);
     if (entry.type === 'generator' || !entry.manifest.main) throw httpError(404, 'This plugin has no audio code');
     pluginHeaders(res);
-    res.type('application/javascript').send(workletModule(entry.manifest, await plugins.code(req.user.id, entry), entry.sha256));
+    res.type('application/javascript').send(workletModule(entry.manifest, await plugins.code(req.user.id, entry), entry.sha256, await plugins.wasm(req.user.id, entry)));
   }));
   // generator code as plain text: it only ever runs inside the sandboxed iframe's worker
   r.get('/plugins/:id/code', wrap(async (req, res) => {

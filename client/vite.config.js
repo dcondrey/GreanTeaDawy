@@ -19,7 +19,10 @@ export default defineConfig({
       '/ws': { target: target.replace(/^http/, 'ws'), ws: true }
     }
   },
+  // es2022 + module workers: @greanteadawy/core instantiates its WebAssembly DSP with a top-level await
+  worker: { format: 'es' },
   build: {
+    target: 'es2022',
     outDir: 'dist',
     sourcemap: false,
     chunkSizeWarningLimit: 1200

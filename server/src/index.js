@@ -46,9 +46,11 @@ export function originChecker(publicUrl) {
 }
 
 // The SPA: own scripts only; inline style attributes (React), blob:/data: media for audio and waveforms.
+// 'wasm-unsafe-eval' lets the page, its workers and worklets compile WebAssembly (the DSP kernels, plugin DSP); it
+// does not allow eval() or inline script.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob: data:",

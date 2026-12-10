@@ -48,7 +48,8 @@ team. This page describes the model and a checklist for exposing it.
 - **CSRF**: state-changing requests with an `Origin` must match the `Host` (or `PUBLIC_URL`); WebSocket upgrades are
   checked the same way. Cookies are SameSite=Lax.
 - **DNS rebinding**: `Host` header allow-list (`ALLOWED_HOSTS`, defaults to localhost names on loopback).
-- **Headers**: Content-Security-Policy (`script-src 'self'` — no `eval`; the studio can't be framed, and may only frame
+- **Headers**: Content-Security-Policy (`script-src 'self' 'wasm-unsafe-eval'` — no `eval`; WebAssembly may be compiled
+  (the DSP kernels, plugin modules); the studio can't be framed, and may only frame
   its own generator sandbox), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`, HSTS over HTTPS, and
   `Permissions-Policy` (the microphone for the studio page itself — the recorder — and no camera, location, payment,
   USB, serial or HID for anyone). Sample files are served with a sandbox CSP and a content type derived from the
@@ -113,7 +114,9 @@ nothing to steal, and everything it produces is treated as data.**
   a generated harness that throws unless it is evaluated in an `AudioWorkletGlobalScope`. The plugin gets a frozen `gtd`
   object and runs in a function scope that shadows the processor-registration API (a guard against mistakes — the
   boundary is the audio thread itself, see *What remains*). The audio thread has no network, DOM, cookies,
-  storage or timers, and inherits the studio's CSP (no `eval`/`Function`, no dynamic `import`). Its output is cleaned
+  storage or timers, and inherits the studio's CSP (no `eval`/`Function`, no dynamic `import`). A plugin's optional
+  `.wasm` module (≤ 4 MB, checked to be WebAssembly) is compiled there and gets only the imports the plugin's own code
+  passes it, so it can do no more than that code. Its output is cleaned
   (NaN/∞ → 0, clamped to ±8); a throwing effect is bypassed, a throwing voice ends; voices end ≤ 10 s after note-off
   and each channel is limited to the manifest's polyphony. Processor names include the package hash, so an update never
   reuses old code.

@@ -19,7 +19,8 @@ packages/core/   @greanteadawy/core — shared by server AND browser (keep it de
   src/music.js        notes, scales, chords, roman numerals     src/notation.js  step strings ("x---x---")
   src/builders.js     chord/bass/melody/roll generators
   src/templates.js    genre starter projects: build() + the menu order; each genre is src/templates/<id>.js { label, spec }
-  src/analysis.js     LUFS/peak/spectrum/tempo/key/pitch + createLevelMeter (streaming, used for render stems)
+  src/analysis.js     LUFS/peak/spectrum/tempo/key/pitch + createLevelMeter (streaming, used for render stems): the
+                      measurements run in dsp/src/analysis.rs; the JS rounds them and builds the result objects
   src/audioedit.js    sample edits on clips { sampleRate, channels } (cut/paste/fades/gain/normalize/reverse/speed/stretch…),
                       applyEdit = one named op (what edit_sample sends); every op returns a NEW clip (undo keeps old ones)
   src/autotune.js     YIN pitch tracking, vibrato-proof note segmentation, correction curve, TD-PSOLA, WSOLA, pitch shift
@@ -29,6 +30,8 @@ packages/core/   @greanteadawy/core — shared by server AND browser (keep it de
   src/timeslice.js    edits across a Timeslice selection (F crossfade, Alt+Z trim, transition-point crossfades)
   src/edits.js        ripple delete, roll, slip, Shift+E edge points, clip settings copy, timecode (op batches)
   src/restore.js      STFT restoration: spectral attenuation, noise reduction, click repair (edit_sample ops)
+  src/dsp/            the Rust kernels: index.js (sync wrappers; instantiated by a top-level await at import), wasm.js
+                      (generated, base64 module + source hash: never edit, `npm run dsp:build`)
   src/midi.js wav.js (multichannel/extensible + extra chunks) summary.js timeline.js constants.js
 server/src/
   index.js            createServer(): express app, security headers, auth, /api, /mcp, static client, WebSocket hub
@@ -68,6 +71,10 @@ client/src/
   components/         SampleLibrary.jsx (Samples tab: folders, search, select mode), WaveEditor.jsx + PitchView.jsx + Spectrogram.jsx,
                       Recorder.jsx
                       … one file per window (Playlist, ChannelRack, PianoRoll, Mixer, …) + ui/ primitives
+dsp/                  Rust crate (wasm32, no deps, C ABI) for the DSP: fft (incl. real FFT), stft (restoration), clicks, yin,
+                      stretch (PSOLA/WSOLA), resample, analysis (analyzeAudio, level meter, envelopes), autotune (gate,
+                      octave fix, running median, splice), meter (biquad, true peak). Mirrors the JS arithmetic it replaced (f64 math, f32
+                      stores, JS Math.round); packages/core/test/dsp.test.js checks it against recorded goldens
 scripts/eval/         separation/voice quality metrics (SI-SDR, F0, onsets); fixtures live outside the repo
 client/public/        recorder-worklet.js (served as /recorder-worklet.js: CSP script-src 'self' allows addModule)
 workers/gpu/          the GPU worker container: handler.py (RunPod handler, JSON jobs, MIT), seedvc.py (voice-convert,
@@ -91,6 +98,8 @@ npm run screenshots  # regenerates docs/screenshots/*.png
 npm run docs:mcp     # regenerates docs/MCP.md from the live tool definitions
 npm run plugin:pack -- <folder> | --examples   # validate + zip a plugin
 npm run skills:pack  # zips skills/* for upload to Claude Desktop / claude.ai (skills/dist)
+npm run dsp:build    # rebuilds dsp/ (Rust → wasm32) into packages/core/src/dsp/wasm.js; honours CARGO_TARGET_DIR
+node scripts/bench-dsp.mjs [other/core/src/index.js]   # times the heavy DSP (compare checkouts)
 npm start            # production server (serves client/dist)
 ```
 
@@ -149,6 +158,11 @@ server↔browser protocol changed. Update docs (and `npm run docs:mcp` for tool 
   changing anything. Deleting/replacing asks first with `sampleUsage` (which projects, channels, clips).
 - **Recording**: needs a secure context (HTTPS or localhost); the take is aligned with `Transport.play({ at })` + output/
   input latency. Long DSP (pitch, stretch, PSOLA) never runs on the main thread — use `runAudioJob` / `editClip`.
+- **WebAssembly DSP**: core awaits its wasm at import, so a worker that imports core must attach `onmessage` first
+  and `import()` core inside it (`editWorker.js`), or early messages are lost; Vite builds es2022 with es-module
+  workers. Kernels take float32 input. Changing a kernel: edit `dsp/src`, `npm run dsp:build` (the test fails while
+  wasm.js is stale), keep the goldens passing; re-record them (`test/dsp/record.mjs`) only for a deliberate change
+  and say so in `CHANGELOG.md`.
 - **ffmpeg** is optional: everything must work (WAV) without it, and conversions only ever touch files the server
   wrote itself (`server/src/ffmpeg.js`: argument arrays, `-protocol_whitelist file`, forced `-f wav`, timeout).
 - Comments explain *why*; keep functions small; no new dependencies without a good reason (licence must be
