@@ -12,10 +12,11 @@ import { writeFileAtomic } from './fsutil.js';
 
 const MAX_CODE_BYTES = 512 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_WASM_BYTES = 4 * 1024 * 1024;
 const PENDING_TTL_MS = 15 * 60 * 1000;
 const MAX_PENDING_PER_USER = 3; // uploads waiting for the trust confirmation are held in memory: keep a few at most
 const MAX_PENDING_BYTES = 192 * 1024 * 1024; // …and a server-wide budget for them (oldest dropped first)
-const ALLOWED_EXT = /\.(json|js|wav|mp3|ogg|flac|md|txt|png)$/i;
+const ALLOWED_EXT = /\.(json|js|wasm|wav|mp3|ogg|flac|md|txt|png)$/i;
 const AUDIO_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac' };
 
 /** Magic bytes of the audio formats plugins may ship (a "sample" that isn't audio is refused). */
@@ -43,8 +44,15 @@ export function checkPluginCode(code) {
   return problems;
 }
 
-/** The trusted wrapper around a DSP plugin, as one AudioWorklet module (its processor: pluginProcessorName). */
-export function workletModule(manifest, code, sha256 = '') {
+/** A WebAssembly binary (magic and version 1); its contents are only ever compiled inside the audio worklet. */
+export const looksLikeWasm = (data) => data.length >= 8 && data.readUInt32BE(0) === 0x0061736d && data.readUInt32LE(4) === 1;
+
+/**
+ * The trusted wrapper around a DSP plugin, as one AudioWorklet module (its processor: pluginProcessorName). `wasm` (a
+ * Buffer, optional) is embedded as base64 and offered to the plugin as gtd.wasm: { module(), instantiate(imports) }.
+ * The worklet scope has no network or DOM, and the module gets only the imports the plugin's own JS passes it.
+ */
+export function workletModule(manifest, code, sha256 = '', wasm = null) {
   const automatable = manifest.params.filter((p) => p.type === 'number' && p.automatable)
     .map((p) => ({ name: p.key, defaultValue: p.default, minValue: p.min, maxValue: p.max }));
   return `// GreanTeaDawy plugin harness (generated) — ${manifest.id} ${manifest.version}
@@ -66,10 +74,35 @@ ${code}
   const KIND = ${JSON.stringify(manifest.type)};
   const PARAMS = ${JSON.stringify(automatable)};
   const MAX_TAIL = 10; // seconds a voice may ring after its note-off
+  const WASM = ${JSON.stringify(wasm ? wasm.toString('base64') : null)};
+  let wasmModule = null;
+  // compiled on first use (inside create/createVoice, so a bad module fails that unit like any other plugin error);
+  // the worklet scope has no atob
+  const wasmCompile = () => {
+    if (!wasmModule) {
+      const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      const code = new Uint8Array(128);
+      for (let i = 0; i < 64; i++) code[A.charCodeAt(i)] = i;
+      const s = WASM.replace(/=+$/, '');
+      const bytes = new Uint8Array((s.length * 3) >> 2);
+      for (let i = 0, j = 0, acc = 0, bits = 0; i < s.length; i++) {
+        acc = ((acc << 6) | code[s.charCodeAt(i)]) & 0xffffff;
+        bits += 6;
+        if (bits >= 8) { bits -= 8; bytes[j++] = (acc >> bits) & 255; }
+      }
+      wasmModule = new WebAssembly.Module(bytes);
+    }
+    return wasmModule;
+  };
+  const wasmApi = WASM && Object.freeze({
+    module: wasmCompile,
+    instantiate: (imports) => new WebAssembly.Instance(wasmCompile(), imports || {}).exports
+  });
   let def = null;
   const api = Object.freeze({
     registerInstrument(d) { if (KIND !== 'instrument' || def) throw new Error('registerInstrument: not an instrument plugin, or called twice'); def = d; },
-    registerEffect(d) { if (KIND !== 'effect' || def) throw new Error('registerEffect: not an effect plugin, or called twice'); def = d; }
+    registerEffect(d) { if (KIND !== 'effect' || def) throw new Error('registerEffect: not an effect plugin, or called twice'); def = d; },
+    wasm: wasmApi || undefined
   });
   // outputs are cleaned: NaN/Infinity become silence, runaway values are clamped to ±8
   const clean = (b) => { for (let i = 0; i < b.length; i++) { const x = b[i]; if (!(x > -8 && x < 8)) b[i] = x > 0 ? 8 : x < 0 ? -8 : 0; } };
@@ -181,7 +214,7 @@ export function validatePackage(buffer) {
   let manifest;
   try { manifest = validateManifest(raw, new Set(files.keys())); } catch (e) { throw httpError(400, e.message); }
   const bad = [...files.keys()].filter((f) => !ALLOWED_EXT.test(f));
-  if (bad.length) throw httpError(400, `Files of this type aren't allowed in a plugin: ${bad.slice(0, 5).join(', ')} (allowed: .json .js .wav .mp3 .ogg .flac .md .txt .png)`);
+  if (bad.length) throw httpError(400, `Files of this type aren't allowed in a plugin: ${bad.slice(0, 5).join(', ')} (allowed: .json .js .wasm .wav .mp3 .ogg .flac .md .txt .png)`);
   const scripts = [...files.keys()].filter((f) => /\.js$/i.test(f));
   if (scripts.some((f) => f !== manifest.main)) throw httpError(400, `Only the main file may be code (found ${scripts.filter((f) => f !== manifest.main).join(', ')})`);
   if (manifest.main) {
@@ -192,6 +225,13 @@ export function validatePackage(buffer) {
   }
   for (const z of manifest.samples) {
     if (!looksLikeAudio(z.file, files.get(z.file))) throw httpError(400, `${z.file} is not a valid audio file`);
+  }
+  const modules = [...files.keys()].filter((f) => /\.wasm$/i.test(f));
+  if (modules.some((f) => f !== manifest.wasm)) throw httpError(400, `Only the wasm file named in plugin.json may be WebAssembly (found ${modules.filter((f) => f !== manifest.wasm).join(', ')})`);
+  if (manifest.wasm) {
+    const data = files.get(manifest.wasm);
+    if (data.length > MAX_WASM_BYTES) throw httpError(400, `${manifest.wasm} is too large (max 4 MB)`);
+    if (!looksLikeWasm(data)) throw httpError(400, `${manifest.wasm} is not a WebAssembly module`);
   }
   return { manifest, files };
 }
@@ -357,6 +397,14 @@ export class PluginStore {
     const code = await fs.readFile(path.join(this.pluginDir(userId, entry.id), entry.manifest.main), 'utf8').catch(missingFiles);
     if (checkPluginCode(code).length) throw httpError(409, 'Plugin code failed its safety check'); // re-checked on every load
     return code;
+  }
+
+  /** The plugin's WebAssembly module (manifest.wasm), or null when it has none. */
+  async wasm(userId, entry) {
+    if (!entry.manifest.wasm) return null;
+    const data = await fs.readFile(path.join(this.pluginDir(userId, entry.id), entry.manifest.wasm)).catch(missingFiles);
+    if (!looksLikeWasm(data) || data.length > MAX_WASM_BYTES) throw httpError(409, 'Plugin WebAssembly failed its check');
+    return data;
   }
 
   /** A sample file listed in the manifest (only those). Returns { data, mime }. */

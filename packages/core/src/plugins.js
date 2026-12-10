@@ -108,6 +108,11 @@ export function validateManifest(raw, files = null) {
   const main = raw.main === undefined || raw.main === null ? null : str(raw.main, 120, 'main');
   if (main && (!FILE_RE.test(main) || !/\.js$/.test(main))) fail('main must be a .js file inside the package');
   if (main && files && !files.has(main)) fail(`main "${main}" is not in the package`);
+  // an optional WebAssembly module (e.g. Rust DSP) that the harness compiles and hands to main as gtd.wasm
+  const wasm = raw.wasm === undefined || raw.wasm === null ? null : str(raw.wasm, 120, 'wasm');
+  if (wasm && (!FILE_RE.test(wasm) || !/\.wasm$/.test(wasm))) fail('wasm must be a .wasm file inside the package');
+  if (wasm && files && !files.has(wasm)) fail(`wasm "${wasm}" is not in the package`);
+  if (wasm && (!main || type === 'generator')) fail('wasm is only for instruments and effects with main (the JS that calls it)');
 
   const params = raw.params ?? [];
   if (!Array.isArray(params) || params.length > MAX_PARAMS) fail(`params must be a list of at most ${MAX_PARAMS}`);
@@ -170,7 +175,7 @@ export function validateManifest(raw, files = null) {
     description: str(raw.description, 600, 'description'),
     license: str(raw.license, 40, 'license'),
     homepage: /^https:\/\/[^\s"<>]{3,200}$/.test(raw.homepage || '') ? raw.homepage : '',
-    permissions, main, params: defs, presets, samples,
+    permissions, main, ...(wasm ? { wasm } : {}), params: defs, presets, samples,
     melodic: raw.melodic !== false,
     defaultKey: raw.defaultKey === undefined ? 60 : Math.max(0, Math.min(127, Math.round(finite(raw.defaultKey, 'defaultKey')))),
     polyphony, color

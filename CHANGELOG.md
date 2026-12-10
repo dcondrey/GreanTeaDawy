@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Native-speed DSP
+
+- The DSP now runs as Rust compiled to WebAssembly (`dsp/`, embedded in `@greanteadawy/core`): pitch tracking,
+  pitch correction and shifting (PSOLA), time stretching (WSOLA), resampling (speed changes, sample-rate conversion,
+  chord/drum pitch shifting), the restoration STFT (spectral attenuation, noise reduction, noise profiles), click
+  repair, and all of audio analysis (levels, LUFS and loudness range, true peak, stereo image, spectrum, onsets,
+  tempo, pitch, key, the streaming level meter used for stems, hit envelopes). JavaScript keeps note finding, the
+  result objects and their text. Results are the same as before (checked against outputs recorded from the
+  JavaScript at 16, 22.05, 44.1, 48 and 96 kHz, within 1e-9). Measured in Node with `scripts/bench-dsp.mjs` on
+  synthetic 3-minute audio: autotune 7.7x faster, pitch shifting 8.8x, noise reduction 5.9x, click repair 5.4x,
+  resampling 2.8x (longer) to 5.4x (shorter), spectral attenuation 4.2x, analysis 3.7x, the level meter 4.2x, time
+  stretching 1.8x. Rust is only needed to change the kernels (`npm run dsp:build`). A browser that can't load the
+  WebAssembly (it needs SIMD: Chrome 91, Firefox 89, Safari 16.4 or later) still opens the studio; these features
+  then fail with the reason.
+- The studio's Content-Security-Policy allows compiling WebAssembly (`'wasm-unsafe-eval'`; `eval` stays blocked).
+- DSP plugins can ship a WebAssembly module (`"wasm"` in `plugin.json`, e.g. Rust DSP): the harness compiles it in
+  the audio worklet and offers it as `gtd.wasm`. Example: `plugins/examples/rust-drive`.
+
 ### Fixes
 
 - A project read from disk while an edit was being saved could replace the edited copy in memory, losing the edit

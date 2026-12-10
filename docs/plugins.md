@@ -135,10 +135,36 @@ Your `main` file is a plain script (not a module) that calls `gtd.registerInstru
 harness the studio generates. In that scope you have JavaScript itself (`Math`, typed arrays, …) plus `sampleRate`,
 `currentFrame` and `currentTime`; there is **no** network, DOM, storage, timers or `console` you can rely on. Your code
 may not use `import` or `importScripts` (the package is refused), and `eval`/`new Function` are blocked by the
-studio's Content-Security-Policy. Keep it to one self-contained file (≤ 512 KB).
+studio's Content-Security-Policy (it allows compiling WebAssembly, see below). Keep it to one self-contained file (≤ 512 KB).
 
 Audio arrives and leaves as `Float32Array`s of `frames` samples (128 per call today — don't rely on it), always
 stereo: index 0 = left, 1 = right.
+
+### DSP in Rust (or any language that compiles to WebAssembly)
+
+Add `"wasm": "dsp.wasm"` to `plugin.json` and ship the module next to `main`. The studio embeds it in the worklet
+module and gives your `main` script `gtd.wasm`:
+
+- `gtd.wasm.instantiate(imports?)` compiles the module (once, on first use) and returns a **new instance's exports**.
+  Call it in `create()` / `createVoice()` so every effect slot or voice gets its own memory and state.
+- `gtd.wasm.module()` returns the compiled `WebAssembly.Module` if you'd rather instantiate it yourself.
+
+The module only gets the imports your script passes it, so it can compute and nothing else. A module that fails to
+compile or instantiate fails that unit like any other plugin error: an effect is bypassed, a voice is silent, and the
+error is reported. One `.wasm` file per plugin, at most 4 MB.
+
+Your `main` script stays the glue: copy the input block into the module's memory, call its process function, copy the
+output back (keep your views fresh: they detach when the memory grows). `plugins/examples/rust-drive` is a complete
+example: `rust/src/lib.rs` (a `no_std` crate without imports) builds with
+
+```
+cd plugins/examples/rust-drive/rust
+cargo build --release --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/release/rust_drive.wasm ../drive.wasm
+```
+
+and `dsp.js` shows the glue. Build with `panic = "abort"` and avoid `std` features that need the host (threads,
+files, clocks): there is no WASI in the worklet.
 
 ### Instruments
 
@@ -267,6 +293,7 @@ Use `random()` rather than `Math.random()` so results are reproducible. `generat
 my-plugin/
   plugin.json
   dsp.js            (or generator.js — whatever "main" says)
+  dsp.wasm          (optional: compiled DSP, named by "wasm")
   samples/*.wav     (sample instruments)
   README.md, LICENSE, icon.png   (optional, packed if present)
 ```
@@ -276,10 +303,10 @@ round trip through the server's zip reader) and writes `plugins/dist/<id>-<versi
 plugin needs. Any zip tool works too, as long as:
 
 - `plugin.json` is at the root (or inside a single top-level folder),
-- the only `.js` file is `main`, and other files are `.json .wav .mp3 .ogg .flac .md .txt .png`,
+- the only `.js` file is `main`, the only `.wasm` file is `wasm`, and other files are `.json .wav .mp3 .ogg .flac .md .txt .png`,
 - file names use letters, digits, `_ . - /` only (no spaces), at most 6 folder levels; no links, `..` or names that
   are both a file and a folder (hidden files and `__MACOSX/` are skipped);
-- at most 256 files, 30 MB per file, 60 MB unpacked, 20 MB uploaded; `plugin.json` ≤ 64 KB, code ≤ 512 KB; files over
+- at most 256 files, 30 MB per file, 60 MB unpacked, 20 MB uploaded; `plugin.json` ≤ 64 KB, code ≤ 512 KB, wasm ≤ 4 MB; files over
   1 MB may not compress more than 200:1.
 
 ## Installing, updating, removing

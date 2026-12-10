@@ -3,7 +3,7 @@
 // (PluginStore.inspect: zip reader, manifest, code checks, audio samples, sizes).
 //   npm run plugin:pack -- plugins/examples/tape-wobble        → plugins/dist/greanteadawy.tape-wobble-1.0.0.zip
 //   npm run plugin:pack -- --examples                          → every folder in plugins/examples
-// Only what the plugin needs goes in: plugin.json, its main .js, its samples, and README.md / LICENSE(.txt|.md) /
+// Only what the plugin needs goes in: plugin.json, its main .js, its .wasm module, its samples, and README.md / LICENSE(.txt|.md) /
 // icon.png when present.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +27,7 @@ export function packPlugin(dir, outDir = path.join(root, 'plugins', 'dist')) {
   const isFile = (f) => { try { return fs.statSync(path.join(dir, f)).isFile(); } catch { return false; } };
   const wanted = new Set(['plugin.json']);
   if (name(raw.main)) wanted.add(name(raw.main));
+  if (name(raw.wasm)) wanted.add(name(raw.wasm));
   for (const z of Array.isArray(raw.samples) ? raw.samples : []) if (name(z?.file)) wanted.add(name(z.file));
   for (const f of wanted) if (!isFile(f)) throw new Error(`${f} is listed in plugin.json but isn't in the folder`);
   for (const f of OPTIONAL) if (isFile(f)) wanted.add(f === 'LICENSE' ? 'LICENSE.txt' : f);

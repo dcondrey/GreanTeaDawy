@@ -10,6 +10,7 @@
 | `type` | ✓ | `instrument` · `effect` · `generator` |
 | `apiVersion` | | `1` |
 | `main` | DSP, generators | the one `.js` file |
+| `wasm` | | instruments/effects with `main`: one `.wasm` module (e.g. Rust DSP), offered to `main` as `gtd.wasm` |
 | `permissions` | ✓ | see below |
 | `params` | | ≤ 48 |
 | `presets` | | `{ "Name": { key: value } }`, ≤ 64; the first is the default — keep it `{}` (= param defaults) |
@@ -20,7 +21,7 @@
 | `polyphony` | | instruments: 1–64 voices per channel (default 16) |
 | `melodic` | | instruments: `false` for drum-like sounds (default `true`) |
 
-Allowed files: `.json .js .wav .mp3 .ogg .flac .md .txt .png`; only `main` may be `.js`; names: letters, digits,
+Allowed files: `.json .js .wasm .wav .mp3 .ogg .flac .md .txt .png`; only `main` may be `.js`, only `wasm` `.wasm` (≤ 4 MB); names: letters, digits,
 `_ . - /`, ≤ 6 levels; hidden files are skipped; ≤ 256 files, 30 MB per file, 60 MB unpacked, 20 MB zipped; files over
 1 MB compress at most 200:1; `plugin.json` ≤ 64 KB; code ≤ 512 KB. Select params: 1–24 options of ≤ 24 characters.
 
@@ -83,6 +84,14 @@ gtd.registerEffect({
 
 In scope: `sampleRate`, `currentFrame`, `currentTime`, `Math`, typed arrays. Output is cleaned (NaN/∞ → 0, clamped to
 ±8); an exception bypasses the effect / ends the voice and is shown to the user.
+
+### WebAssembly DSP
+
+With `"wasm"` set, `gtd.wasm.instantiate(imports?)` returns a new instance's exports (call it in `create()` /
+`createVoice()` so each slot or voice has its own memory); `gtd.wasm.module()` gives the compiled module. The module gets
+only the imports you pass. `main` copies each block into the module's memory, calls it and copies the result back
+(re-create views after the memory grows). Build Rust with `--target wasm32-unknown-unknown`, `panic = "abort"`, no
+WASI. Example: `plugins/examples/rust-drive` (`rust/src/lib.rs`, `dsp.js`).
 
 ## Sample instruments
 

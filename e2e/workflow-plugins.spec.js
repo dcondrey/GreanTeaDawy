@@ -27,7 +27,7 @@ function testPlugin(manifest, code) {
 }
 
 test.beforeAll(async ({ browser, baseURL }) => {
-  for (const name of ['chiptune', 'tape-wobble', 'kalimba', 'euclid', 'counter-melody']) {
+  for (const name of ['chiptune', 'tape-wobble', 'kalimba', 'euclid', 'counter-melody', 'rust-drive']) {
     zips[name] = packPlugin(path.resolve('plugins/examples', name), tmp).out;
   }
   // an effect that mutes by `amount` (proves effects run, and that automatable params reach the worklet)
@@ -124,7 +124,7 @@ test('nothing is installed until the user confirms they trust the author', async
   expect(await claude.call('list_plugins')).toMatch(/No plugins installed[\s\S]*Claude cannot install/);
 
   await installViaUi(zips.chiptune, 'greanteadawy.chiptune');
-  for (const [name, id] of [['tape-wobble', 'greanteadawy.tape-wobble'], ['kalimba', 'greanteadawy.kalimba'], ['euclid', 'greanteadawy.euclid'], ['counter-melody', 'greanteadawy.counter-melody'],
+  for (const [name, id] of [['tape-wobble', 'greanteadawy.tape-wobble'], ['rust-drive', 'greanteadawy.rust-drive'], ['kalimba', 'greanteadawy.kalimba'], ['euclid', 'greanteadawy.euclid'], ['counter-melody', 'greanteadawy.counter-melody'],
     ['mute', 'e2e.mute'], ['nan', 'e2e.nan'], ['crash', 'e2e.crash'], ['snoop', 'e2e.snoop'], ['loop', 'e2e.loop']]) {
     await installViaUi(zips[name], id);
   }
@@ -228,6 +228,26 @@ test('a generator can\'t reach the network, the page or the API, and a hung one 
   expect(p0.id).toBe(after.id);
   // the studio is still responsive afterwards
   expect(await claude.call('run_generator', { plugin: 'greanteadawy.euclid', pattern: 'Tune', channel: 'Chip', params: { pulses: 4, cycle: 16 } })).toMatch(/generated 4 notes/);
+  expect(errors).toEqual([]);
+});
+
+test('an effect whose DSP is Rust compiled to WebAssembly runs in the worklet (CSP allows it) and changes the sound', async () => {
+  await claude.call('create_project', { name: 'E2E Rust', template: 'empty', bpm: 120 });
+  await expect(page).toHaveTitle(/E2E Rust/);
+  await claude.call('add_channel', { name: 'Kalimba', instrument: 'plugin', plugin: 'Kalimba' });
+  await claude.call('create_pattern', { name: 'Tune', bars: 1 });
+  await claude.call('write_melody', { pattern: 'Tune', channel: 'Kalimba', melody: 'C4:2 G4:2 E4:2 C5:2 G4:4 C4:4' });
+  await claude.call('place_pattern', { pattern: 'Tune', startBar: 1, track: 1 });
+  const p = await project();
+  const insert = p.channels.find((c) => c.name === 'Kalimba').mixerTrack;
+  const dry = stemLufs(await claude.call('render_mix', { stems: true }), 'Kalimba');
+  expect(dry).toBeGreaterThan(-40);
+  expect(await claude.call('add_effect', { insert, type: 'plugin', plugin: 'greanteadawy.rust-drive', params: { drive: 1, tone: 0, mix: 1 } })).toMatch(/Added plugin greanteadawy\.rust-drive/);
+  const report = await claude.call('render_mix', { stems: true });
+  expect(report).not.toMatch(/INVALID RENDER/);
+  // 20 dB of drive into a soft clipper: the quiet kalimba comes out much louder (a bypassed effect would not)
+  expect(stemLufs(report, 'Kalimba')).toBeGreaterThan(dry + 6);
+  expect(await page.evaluate(() => window.greanteadawy.store.getState().pluginErrors['greanteadawy.rust-drive'] || '')).toBe('');
   expect(errors).toEqual([]);
 });
 
